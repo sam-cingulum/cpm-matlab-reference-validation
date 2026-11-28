@@ -1,0 +1,106 @@
+name: "MATLAB R2026b V1427 V1428 effective MKL diagnostic"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_CBWR: COMPATIBLE
+jobs:
+  startup-only:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        arm: [uninstrumented, query-only, verbose-only]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bind job identity and enforce approved CPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          mkdir -p "$d/out"
+          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
+            echo "Rejected unapproved CPU $model" >&2
+            exit 86
+          fi
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        with:
+          release: R2026b
+          products: Statistics_and_Machine_Learning_Toolbox
+      - name: Verify original binary and action pins, without a PATH shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          test "$MKL_NUM_THREADS" = 1 && test "$OMP_NUM_THREADS" = 1 && test "$MKL_CBWR" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          { sha256sum "$file" "$setup_bundle" "$run_bundle" "$helper" "$real_matlab"; printf 'executable=%s\nMKL_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nMKL_CBWR=%s\n' "$real_matlab" "$MKL_NUM_THREADS" "$OMP_NUM_THREADS" "$MKL_CBWR"; } >> "$d/out/identity.txt"
+          printf 'CPM_REAL_MATLAB=%s\n' "$real_matlab" >> "$GITHUB_ENV"
+      - name: Identical startup, uninstrumented or read-only query
+        id: action_quiet
+        if: matrix.arm != 'verbose-only'
+        timeout-minutes: 6
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          command: cd('Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428'); run_effective_mkl('${{ matrix.arm }}')
+      - name: Identical startup, verbose-only
+        id: action_verbose
+        if: matrix.arm == 'verbose-only'
+        timeout-minutes: 6
+        env:
+          MKL_VERBOSE: "1"
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          command: cd('Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428'); run_effective_mkl('verbose-only')
+      - name: Bind query provider bytes post-run
+        if: always() && matrix.arm == 'query-only'
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          python3 "$d/hash_loaded.py" "$d/out"
+      - name: Record arm-specific receipt
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          python3 "$d/arm_receipt.py" "$d/out" '${{ matrix.arm }}' --write "$d/out/arm_receipt.json"
+      - name: Preserve diagnostic evidence even if entry failed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          printf 'action_quiet=%s\naction_verbose=%s\n' '${{ steps.action_quiet.outcome }}' '${{ steps.action_verbose.outcome }}' > "$d/out/step_outcomes.txt"
+          (cd "$d/out" && sha256sum -- * > ../manifest.txt && mv ../manifest.txt .)
+      - name: Upload arm-specific diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1427-v1428-effective-mkl-${{ matrix.os }}-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          path: Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/out
+          if-no-files-found: error
+          retention-days: 90
