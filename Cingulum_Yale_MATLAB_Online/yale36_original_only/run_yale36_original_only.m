@@ -25,6 +25,18 @@ for j = 1:numel(keys)
     if ~isempty(matches); launch{j} = matches{1}(numel(prefix)+1:end); end
     current{j} = getenv(keys{j});
 end
+% Count exact argument tokens from the actual MATLAB process, not the
+% workflow's requested options. Do not persist the raw command line.
+fid = fopen('/proc/self/cmdline','rb');
+assert(fid >= 0, 'MATLAB process command line unavailable');
+cmdline = fread(fid,Inf,'*uint8').';
+fclose(fid);
+assert(~isempty(cmdline) && cmdline(end)==0, 'Malformed MATLAB process command line');
+argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
+assert(~isempty(argv{1}), 'Missing MATLAB executable argument');
+argv = argv(2:end);
+single_count = sum(strcmp(argv,'-singleCompThread'));
+batch_count = sum(strcmp(argv,'-batch'));
 threads = maxNumCompThreads;
 fid = fopen(fullfile(root,'out','original_cpu.txt'),'a');
 assert(fid >= 0, 'Cannot record MATLAB entry environment');
@@ -33,10 +45,14 @@ for j = 1:numel(keys)
     fprintf(fid,'MATLAB current %s=%s\n',keys{j},current{j});
 end
 fprintf(fid,'MATLAB entry maxNumCompThreads=%d\n',threads);
+fprintf(fid,'MATLAB entry argv -singleCompThread count=%d\n',single_count);
+fprintf(fid,'MATLAB entry argv -batch count=%d\n',batch_count);
 fclose(fid);
 assert(isequal(launch,expected), 'Initial MATLAB process environment mismatch');
 assert(isequal(current,expected), 'Current MATLAB process environment mismatch');
 assert(threads == 1, 'A single computational thread is required at entry');
+assert(single_count == 1, 'Exactly one -singleCompThread argument required');
+assert(batch_count == 1, 'Exactly one -batch argument required');
 assert(exist('OCTAVE_VERSION','builtin') == 0, 'MathWorks MATLAB required');
 assert(strcmp(version('-release'),'2026b'), 'MATLAB R2026b required');
 assert(contains(version,'(R2026b) Update 1'), 'R2026b Update 1 required');
@@ -82,6 +98,8 @@ provenance.toolbox_version = stats.Version;
 provenance.blas = version('-blas');
 provenance.lapack = version('-lapack');
 provenance.max_computation_threads = threads;
+provenance.argv_single_comp_thread_count = single_count;
+provenance.argv_batch_count = batch_count;
 provenance.initial_mkl_num_threads = launch{1};
 provenance.initial_omp_num_threads = launch{2};
 provenance.initial_mkl_cbwr = launch{3};
