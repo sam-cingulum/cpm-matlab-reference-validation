@@ -18,7 +18,9 @@ class ReceiptTest(unittest.TestCase):
                       "after_rep2", "after_final_query", "exit"]
             for f in a.PROVIDER_FILES:
                 (root/f).write_text("SAME_MAPPED_PROVIDER_BEFORE_AFTER\n"
-                                    if f == "provider_qualification.txt" else "")
+                                    if f == "provider_qualification.txt" else
+                                    "EFFECTIVE_PROFILE_MATCH\n"
+                                    if f == "effective_profile.txt" else "")
         for stage in stages:
             lines += [f"stage={stage}", "maxNumCompThreads=1"]
             for key,value in a.CONTROLS.items():
@@ -63,6 +65,27 @@ class ReceiptTest(unittest.TestCase):
                 self.assertEqual(r["strict_startup"],"STRICT_CONTROLS_MATCH")
                 self.assertEqual(r["provider"],"SAME_MAPPED_PROVIDER_BEFORE_AFTER"
                                  if arm=="query-only" else "NOT_APPLICABLE_NO_QUERY")
+                self.assertEqual(r["effective_profile"],"EFFECTIVE_PROFILE_MATCH"
+                                 if arm=="query-only" else "NOT_APPLICABLE_NO_QUERY")
+                if arm == "query-only":
+                    for bad in ("", "EFFECTIVE_PROFILE_MAYBE\n"):
+                        (root/"effective_profile.txt").write_text(bad)
+                        bad_r = a.receipt(root,arm,job)
+                        self.assertEqual(bad_r["status"],"INCOMPLETE_OR_INVALID")
+                        self.assertIn("invalid effective profile verdict",bad_r["error"])
+                    (root/"provider_qualification.txt").write_text("UNQUALIFIED_PROVIDER_EVIDENCE\n")
+                    (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MATCH\n")
+                    bad_r = a.receipt(root,arm,job)
+                    self.assertEqual(bad_r["status"],"INCOMPLETE_OR_INVALID")
+                    self.assertIn("without qualified provider",bad_r["error"])
+                    (root/"effective_profile.txt").write_text(
+                        "EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified\n")
+                    mismatch = a.receipt(root,arm,job)
+                    self.assertEqual(mismatch["status"],"EXACT_REPEAT_DIAGNOSTIC",mismatch)
+                    self.assertTrue(mismatch["effective_profile"].startswith(
+                        "EFFECTIVE_PROFILE_MISMATCH: "))
+                    (root/"provider_qualification.txt").write_text("SAME_MAPPED_PROVIDER_BEFORE_AFTER\n")
+                    (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MATCH\n")
                 self.assertEqual(r["job_log"]["status"],"VERBOSE_NTHR_COMPLETE"
                                  if arm=="verbose-only" else "QUIET_LOG_OBSERVED")
                 self.assertEqual(a.receipt(root,arm)["job_log"]["status"],"AWAITING_AUTHENTICATED_JOB_LOG")

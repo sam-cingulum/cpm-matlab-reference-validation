@@ -33,7 +33,25 @@ marks raw-job-log evidence as pending until acquisition. A valid exact
 repeat receipt, mapped provider or exact cross-arm result does not alone
 qualify MATLAB startup or any numerical certification.
 
-Local synthetic checks: python3 test_arm_receipt.py -v, python3 -O
-test_arm_receipt.py -v, and python3 test_hash_loaded.py -v.
+Effective profile (owner decision 29 Nov 2026): the query-only arm reads,
+from the same mapped provider before the first kernel and after the last,
+MKL_Get_Max_Threads, MKL_Domain_Get_Max_Threads for BLAS and LAPACK, and
+MKL_CBWR_Get with MKL_CBWR_BRANCH and MKL_CBWR_ALL (exact case-sensitive C
+API, getters only, no setters; declarations and constants from the pinned
+mkl_service.h and mkl_types.h). hash_loaded.py writes effective_profile.txt:
+EFFECTIVE_PROFILE_MATCH only if every thread limit is 1 and both CBWR values
+equal the job profile in both phases (COMPATIBLE = 3; DEFAULT, MKL_CBWR
+unset, = MKL_CBWR_BRANCH_OFF 1; AUTO, STRICT bits or error codes fail). It
+exits 1 when provider evidence is unqualified. This in-process proof
+replaces the MATLAB current getenv requirement; the initial procfs
+environment must still match exactly.
+
+The probe has not yet run on genuine MATLAB: no workflow carrying it has
+been dispatched, so its behaviour against MathWorks' bundled MKL is
+unverified until the first run.
+
+Local synthetic checks, each also under python3 -O: python3
+test_arm_receipt.py -v, python3 test_hash_loaded.py -v, and python3
+test_probe_abi.py -v (needs a C compiler; mock providers only).
 No frozen holdout data is used. No genuine runtime results are claimed
 before dispatch and independent custody review.

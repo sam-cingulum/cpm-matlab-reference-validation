@@ -15,10 +15,15 @@ struct query { const char *name; void *fn; char provider[PATH_MAX]; int ambiguou
 /* Intel oneMKL 2026.0 installed C headers, independently SHA256 pinned:
  * mkl_service.h 02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7
  * mkl_types.h 0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4
- * Runtime MATLAB version remains separately measured, not assumed identical. */
-enum { QUERY_COUNT = 4, DOMAIN_BLAS = 1, DOMAIN_LAPACK = 5 };
+ * Runtime MATLAB version remains separately measured, not assumed identical.
+ * mkl_service.h declares int MKL_CBWR_Get(int); mkl_types.h defines
+ * MKL_CBWR_BRANCH 1 and MKL_CBWR_ALL ~0 (MKL_CBWR_COMPATIBLE is 3). There is
+ * no separate mkl_cbwr.h in oneMKL 2026.0; both headers are the pins above. */
+enum { QUERY_COUNT = 5, DOMAIN_BLAS = 1, DOMAIN_LAPACK = 5,
+       CBWR_BRANCH = 1, CBWR_ALL = ~0 };
 typedef int (*mkl_scalar_query)(void);
 typedef int (*mkl_domain_query)(int);
+typedef int (*mkl_cbwr_query)(int);
 typedef void (*mkl_version_query)(char *, int);
 struct probe { FILE *out; const char *root; struct query q[QUERY_COUNT]; };
 
@@ -93,7 +98,8 @@ static void env_value(FILE *out, const char *key) {
 static void run_probe(FILE *out, const char *root) {
     struct probe p = { .out=out, .root=root,
         .q={{.name="MKL_Get_Max_Threads"}, {.name="MKL_Domain_Get_Max_Threads"},
-            {.name="MKL_Get_Dynamic"}, {.name="MKL_Get_Version_String"}} };
+            {.name="MKL_Get_Dynamic"}, {.name="MKL_Get_Version_String"},
+            {.name="MKL_CBWR_Get"}} };
     env_value(out,"MKL_NUM_THREADS"); env_value(out,"OMP_NUM_THREADS");
     env_value(out,"MKL_CBWR"); env_value(out,"MKL_VERBOSE");
     dl_iterate_phdr(loaded, &p);
@@ -133,6 +139,12 @@ static void run_probe(FILE *out, const char *root) {
                 if (*c < 32 || *c > 126) *c = ' ';
             }
             fprintf(out,"query\t%s\t%s\t%s\n",q->name,version,q->provider);
+        } else if (i == 4) {
+            /* Effective CBWR read back from the same loaded provider; getter only. */
+            fprintf(out,"query\t%s:BRANCH\t%d\t%s\n",q->name,
+                ((mkl_cbwr_query)q->fn)(CBWR_BRANCH),q->provider);
+            fprintf(out,"query\t%s:ALL\t%d\t%s\n",q->name,
+                ((mkl_cbwr_query)q->fn)(CBWR_ALL),q->provider);
         } else {
             if (i == 1) {
                 fprintf(out,"query\t%s:BLAS\t%d\t%s\n",q->name,
