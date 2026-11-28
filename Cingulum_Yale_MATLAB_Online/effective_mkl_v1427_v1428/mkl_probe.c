@@ -12,7 +12,8 @@
 
 /* Inspect loaded objects only. RTLD_NOLOAD is required; no setters, no MKL link. */
 struct query { const char *name; void *fn; char provider[PATH_MAX]; int ambiguous; };
-struct probe { FILE *out; const char *root; struct query q[3]; };
+enum { QUERY_COUNT = 4 };
+struct probe { FILE *out; const char *root; struct query q[QUERY_COUNT]; };
 
 static int inside_root(const char *path, const char *root) {
     size_t n = strlen(root);
@@ -60,7 +61,7 @@ static int loaded(struct dl_phdr_info *info, size_t size, void *data) {
     identity(p->out, path);
     void *h = dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD);
     if (!h) { fprintf(p->out, "noload_unavailable\t%s\n", path); return 0; }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < QUERY_COUNT; ++i) {
         struct query *q = &p->q[i];
         void *fn = dlsym(h, q->name);
         Dl_info provider;
@@ -84,20 +85,33 @@ static void env_value(FILE *out, const char *key) {
 
 static void run_probe(FILE *out, const char *root) {
     struct probe p = { .out=out, .root=root,
-        .q={{.name="mkl_get_max_threads"}, {.name="mkl_domain_get_max_threads"}, {.name="mkl_get_dynamic"}} };
+        .q={{.name="MKL_Get_Max_Threads"}, {.name="MKL_Domain_Get_Max_Threads"},
+            {.name="MKL_Get_Dynamic"}, {.name="MKL_Get_Version_String"}} };
     env_value(out,"MKL_NUM_THREADS"); env_value(out,"OMP_NUM_THREADS");
     env_value(out,"MKL_CBWR"); env_value(out,"MKL_VERBOSE");
     dl_iterate_phdr(loaded, &p);
-    for (int i=0; i<3; ++i) {
+    for (int i=0; i<QUERY_COUNT; ++i) {
         struct query *q=&p.q[i];
         if (!q->fn || q->ambiguous) {
             fprintf(out,"query_unavailable\t%s\t%s\n",q->name,q->ambiguous?"ambiguous":"missing");
             continue;
         }
         identity(out,q->provider);
-        /* MKL_DOMAIN_BLAS = 1 per the public MKL service API. */
-        int value = i==1 ? ((int (*)(int))q->fn)(1) : ((int (*)(void))q->fn)();
-        fprintf(out,"query\t%s\t%d\t%s\n",q->name,value,q->provider);
+        /* Exact case-sensitive C API names are required. Lowercase exports can
+         * use the Fortran pointer ABI even when C headers define lowercase macros.
+         * MKL_DOMAIN_BLAS = 1 per the public MKL service API. */
+        if (i == 3) {
+            char version[512] = {0};
+            ((void (*)(char *, int))q->fn)(version, (int)sizeof(version));
+            version[sizeof(version)-1] = '\0';
+            for (char *c=version; *c; ++c) {
+                if (*c < 32 || *c > 126) *c = ' ';
+            }
+            fprintf(out,"query\t%s\t%s\t%s\n",q->name,version,q->provider);
+        } else {
+            int value = i==1 ? ((int (*)(int))q->fn)(1) : ((int (*)(void))q->fn)();
+            fprintf(out,"query\t%s\t%d\t%s\n",q->name,value,q->provider);
+        }
     }
     env_value(out,"MKL_NUM_THREADS");
 }
