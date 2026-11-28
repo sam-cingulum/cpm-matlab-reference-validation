@@ -1,50 +1,130 @@
-"""Bind reported loaded object identities to exact on-disk bytes, fail closed."""
+"""Validate per-phase mapped-provider evidence and hash library bytes post-run.
+
+The native probe measures mapped identity during MATLAB execution. File
+digests here are post-run observations, not before/after content measurements.
+Provider qualification alone does not qualify numerical or thread behavior.
+"""
 import hashlib
+import os
 import pathlib
+import re
+import stat
 import sys
 
-out = pathlib.Path(sys.argv[1])
-root = pathlib.Path('/opt/hostedtoolcache/MATLAB').resolve()
-records = {}
-for log in sorted(out.glob('mkl_*.tsv')):
-    for line in log.read_text().splitlines():
-        fields = line.split('\t')
-        if fields[0] != 'library':
-            continue
-        _, name, dev, ino, size = fields
-        path = pathlib.Path(name)
-        assert path.resolve(strict=True) == path and path.is_relative_to(root)
-        st = path.stat()
-        assert (st.st_dev, st.st_ino, st.st_size) == tuple(map(int, (dev, ino, size)))
-        if path not in records:
-            with path.open('rb') as handle:
-                digest = hashlib.sha256()
-                for block in iter(lambda: handle.read(1024 * 1024), b''):
-                    digest.update(block)
-                records[path] = digest.hexdigest()
-with (out / 'loaded_library_hashes.tsv').open('w') as handle:
-    for path, digest in sorted(records.items()):
-        handle.write(f'{digest}\t{path}\n')
+THREAD_QUERIES = {
+    "MKL_Get_Max_Threads",
+    "MKL_Domain_Get_Max_Threads:BLAS",
+    "MKL_Domain_Get_Max_Threads:LAPACK",
+}
+EXPECTED = THREAD_QUERIES | {"MKL_Get_Dynamic", "MKL_Get_Version_String"}
+QUALIFIED = "SAME_MAPPED_PROVIDER_BEFORE_AFTER"
+UNQUALIFIED = "UNQUALIFIED_PROVIDER_EVIDENCE"
 
-# Both phases must independently establish the same mapped provider. Missing
-# or cross-provider evidence is diagnostic-only and explicitly unqualified.
-expected = {"MKL_Get_Max_Threads", "MKL_Domain_Get_Max_Threads:BLAS",
-            "MKL_Domain_Get_Max_Threads:LAPACK", "MKL_Get_Dynamic",
-            "MKL_Get_Version_String"}
-providers = []
-for phase in ("before", "after"):
-    log = out / f"mkl_{phase}.tsv"
-    if not log.exists():
-        continue
-    lines = [line.split("\t") for line in log.read_text().splitlines()]
-    queries = [row for row in lines if row[0] == "query"]
-    checks = [row for row in lines if row[0] in ("provider_precheck", "provider_postcheck")]
-    paths = {row[3] for row in queries if len(row) == 4}
-    if (len(queries) == len(expected) and {row[1] for row in queries} == expected
-            and checks == [["provider_precheck", "same_mapped_provider"],
-                           ["provider_postcheck", "same_mapped_provider"]]
-            and len(paths) == 1 and pathlib.Path(next(iter(paths))) in records):
-        providers.append(next(iter(paths)))
-qualified = len(providers) == 2 and providers[0] == providers[1]
-(out / "provider_qualification.txt").write_text(
-    "SAME_MAPPED_PROVIDER_BEFORE_AFTER\n" if qualified else "UNQUALIFIED_PROVIDER_EVIDENCE\n")
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def identity(st):
+    return st.st_dev, st.st_ino, st.st_size
+
+
+def parse_phase(log, root):
+    libraries = {}
+    queries = {}
+    checks = []
+    for index, line in enumerate(log.read_text().splitlines()):
+        row = line.split("\t")
+        kind = row[0]
+        if kind == "library":
+            require(len(row) == 5, "invalid library identity columns")
+            _, name, *fields = row
+            require(all(re.fullmatch(r"[0-9]+", value) for value in fields),
+                    "invalid library identity integers")
+            path = pathlib.Path(name)
+            require(str(path) == name and path.is_absolute() and path.resolve(strict=True) == path
+                    and path != root and path.is_relative_to(root),
+                    "library outside canonical MATLAB root")
+            st = path.stat()
+            reported = tuple(map(int, fields))
+            require(stat.S_ISREG(st.st_mode) and reported == identity(st),
+                    "library identity differs from post-run stat")
+            libraries.setdefault(path, []).append((index, reported))
+        elif kind == "query":
+            require(len(row) == 4, "invalid query columns")
+            _, name, value, provider = row
+            require(name in EXPECTED and name not in queries, "unknown or duplicate query")
+            if name in THREAD_QUERIES:
+                require(re.fullmatch(r"[1-9][0-9]{0,9}", value) is not None
+                        and int(value) <= 2147483647, "invalid positive C int thread limit")
+            elif name == "MKL_Get_Dynamic":
+                require(value in ("0", "1"), "invalid dynamic flag")
+            else:
+                require(bool(value.strip()), "empty version")
+            path = pathlib.Path(provider)
+            require(path.is_absolute() and str(path) == provider, "noncanonical query provider")
+            queries[name] = (index, path)
+        elif kind in ("provider_precheck", "provider_postcheck"):
+            require(row == [kind, "same_mapped_provider"], "unqualified provider check")
+            checks.append((kind, index))
+        elif kind == "query_unavailable":
+            raise ValueError("unavailable query")
+    require(set(queries) == EXPECTED, "missing query")
+    require([kind for kind, _ in checks] == ["provider_precheck", "provider_postcheck"],
+            "missing, duplicate or unordered provider checks")
+    pre, post = (index for _, index in checks)
+    positions = [index for index, _ in queries.values()]
+    require(pre < min(positions) <= max(positions) < post, "queries outside provider checks")
+    paths = {path for _, path in queries.values()}
+    require(len(paths) == 1, "mixed query providers")
+    provider = next(iter(paths))
+    require(provider in libraries, "provider has no identity in this phase")
+    observations = libraries[provider]
+    require(any(pre < index < min(positions) for index, _ in observations)
+            and any(max(positions) < index < post for index, _ in observations),
+            "provider identity does not bracket queries")
+    return provider, observations[0][1], {
+        path: entries[0][1] for path, entries in libraries.items()
+    }
+
+
+def qualify(out, root):
+    status = out / "provider_qualification.txt"
+    status.write_text(UNQUALIFIED + "\n")
+    hashes = out / "loaded_library_hashes.tsv"
+    hashes.write_text("")
+    scope = out / "loaded_library_hash_scope.txt"
+    scope.write_text("POST_RUN_FILE_BYTES_ONLY; mapped identity observed in MATLAB\n")
+    error = out / "provider_qualification_error.txt"
+    error.write_text("")
+    try:
+        before, before_id, before_libs = parse_phase(out / "mkl_before.tsv", root)
+        after, after_id, after_libs = parse_phase(out / "mkl_after.tsv", root)
+        require(before == after and before_id == after_id, "provider changed across phases")
+        for path in before_libs.keys() & after_libs.keys():
+            require(before_libs[path] == after_libs[path], "library changed across phases")
+        records = before_libs | after_libs
+        lines = []
+        for path, expected in sorted(records.items()):
+            with path.open("rb") as handle:
+                require(identity(os.fstat(handle.fileno())) == expected,
+                        "library changed before post-run hash")
+                digest = hashlib.sha256()
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+                require(identity(os.fstat(handle.fileno())) == expected
+                        and identity(path.stat()) == expected,
+                        "library changed during post-run hash")
+            lines.append(f"{digest.hexdigest()}\t{path}\n")
+        hashes.write_text("".join(lines))
+    except (OSError, ValueError) as exc:
+        error.write_text(f"{type(exc).__name__}: {exc}\n")
+        print(f"{UNQUALIFIED}: {exc}", file=sys.stderr)
+        return False
+    status.write_text(QUALIFIED + "\n")
+    return True
+
+
+if __name__ == "__main__":
+    qualify(pathlib.Path(sys.argv[1]), pathlib.Path("/opt/hostedtoolcache/MATLAB").resolve())
