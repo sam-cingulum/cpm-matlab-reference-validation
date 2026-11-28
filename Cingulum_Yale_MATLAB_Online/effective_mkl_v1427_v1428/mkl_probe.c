@@ -12,7 +12,14 @@
 
 /* Inspect loaded objects only. RTLD_NOLOAD is required; no setters, no MKL link. */
 struct query { const char *name; void *fn; char provider[PATH_MAX]; int ambiguous; };
-enum { QUERY_COUNT = 4 };
+/* Intel oneMKL 2026.0 installed C headers, independently SHA256 pinned:
+ * mkl_service.h 02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7
+ * mkl_types.h 0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4
+ * Runtime MATLAB version remains separately measured, not assumed identical. */
+enum { QUERY_COUNT = 4, DOMAIN_BLAS = 1, DOMAIN_LAPACK = 5 };
+typedef int (*mkl_scalar_query)(void);
+typedef int (*mkl_domain_query)(int);
+typedef void (*mkl_version_query)(char *, int);
 struct probe { FILE *out; const char *root; struct query q[QUERY_COUNT]; };
 
 static int inside_root(const char *path, const char *root) {
@@ -90,6 +97,24 @@ static void run_probe(FILE *out, const char *root) {
     env_value(out,"MKL_NUM_THREADS"); env_value(out,"OMP_NUM_THREADS");
     env_value(out,"MKL_CBWR"); env_value(out,"MKL_VERBOSE");
     dl_iterate_phdr(loaded, &p);
+    int qualified = 1;
+    for (int i=0; i<QUERY_COUNT; ++i) {
+        struct query *q=&p.q[i];
+        if (!q->fn || q->ambiguous || !mapped_identity(q->fn,q->provider) ||
+            (i && strcmp(q->provider,p.q[0].provider))) qualified = 0;
+    }
+    fprintf(out,"provider_precheck\t%s\n",qualified?"same_mapped_provider":"unqualified");
+    if (!qualified) {
+        for (int i=0; i<QUERY_COUNT; ++i) {
+            struct query *q=&p.q[i];
+            fprintf(out,"query_unavailable\t%s\t%s\n",q->name,
+                q->ambiguous?"ambiguous":!q->fn?"missing":"provider_set_unqualified");
+        }
+        return;
+    }
+    struct stat before, after;
+    if (stat(p.q[0].provider,&before) != 0) return;
+    identity(out,p.q[0].provider);
     for (int i=0; i<QUERY_COUNT; ++i) {
         struct query *q=&p.q[i];
         if (!q->fn || q->ambiguous) {
@@ -102,17 +127,30 @@ static void run_probe(FILE *out, const char *root) {
          * MKL_DOMAIN_BLAS = 1 per the public MKL service API. */
         if (i == 3) {
             char version[512] = {0};
-            ((void (*)(char *, int))q->fn)(version, (int)sizeof(version));
+            ((mkl_version_query)q->fn)(version, (int)sizeof(version));
             version[sizeof(version)-1] = '\0';
             for (char *c=version; *c; ++c) {
                 if (*c < 32 || *c > 126) *c = ' ';
             }
             fprintf(out,"query\t%s\t%s\t%s\n",q->name,version,q->provider);
         } else {
-            int value = i==1 ? ((int (*)(int))q->fn)(1) : ((int (*)(void))q->fn)();
-            fprintf(out,"query\t%s\t%d\t%s\n",q->name,value,q->provider);
+            if (i == 1) {
+                fprintf(out,"query\t%s:BLAS\t%d\t%s\n",q->name,
+                    ((mkl_domain_query)q->fn)(DOMAIN_BLAS),q->provider);
+                fprintf(out,"query\t%s:LAPACK\t%d\t%s\n",q->name,
+                    ((mkl_domain_query)q->fn)(DOMAIN_LAPACK),q->provider);
+            } else {
+                fprintf(out,"query\t%s\t%d\t%s\n",q->name,
+                    ((mkl_scalar_query)q->fn)(),q->provider);
+            }
         }
     }
+    identity(out,p.q[0].provider);
+    qualified = stat(p.q[0].provider,&after)==0 && before.st_dev==after.st_dev &&
+        before.st_ino==after.st_ino && before.st_size==after.st_size;
+    for (int i=0; i<QUERY_COUNT; ++i)
+        if (!mapped_identity(p.q[i].fn,p.q[i].provider)) qualified=0;
+    fprintf(out,"provider_postcheck\t%s\n",qualified?"same_mapped_provider":"unqualified");
     env_value(out,"MKL_NUM_THREADS");
 }
 
