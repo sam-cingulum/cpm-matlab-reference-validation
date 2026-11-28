@@ -5,6 +5,11 @@ function run_yale36_original_only(cbwr)
 assert(any(strcmp(cbwr,{'COMPATIBLE','DEFAULT'})), 'Unknown MKL compatibility mode');
 expected_cbwr = cbwr;
 if strcmp(cbwr,'DEFAULT'); expected_cbwr = ''; end
+% Effective branch from the pinned oneMKL mkl_types.h: MKL_CBWR_COMPATIBLE=3,
+% and MKL_CBWR_BRANCH_OFF=1 when MKL_CBWR is unset. MKL_CBWR_Get(MKL_CBWR_ALL)
+% must equal the same value, so a STRICT bit or AUTO fails.
+expected_branch = 3;
+if strcmp(cbwr,'DEFAULT'); expected_branch = 1; end
 root = fileparts(mfilename('fullpath'));
 keys = {'MKL_NUM_THREADS','OMP_NUM_THREADS','MKL_CBWR'};
 expected = {'1','1',expected_cbwr};
@@ -49,7 +54,9 @@ fprintf(fid,'MATLAB entry argv -singleCompThread count=%d\n',single_count);
 fprintf(fid,'MATLAB entry argv -batch count=%d\n',batch_count);
 fclose(fid);
 assert(isequal(launch,expected), 'Initial MATLAB process environment mismatch');
-assert(isequal(current,expected), 'Current MATLAB process environment mismatch');
+% Owner-approved gate (29 Nov): current getenv MKL_NUM_THREADS is recorded but
+% not required. The loaded MKL provider must report one thread instead, below.
+assert(isequal(current(2:3),expected(2:3)), 'Current MATLAB process environment mismatch');
 assert(threads == 1, 'A single computational thread is required at entry');
 assert(single_count == 1, 'Exactly one -singleCompThread argument required');
 assert(batch_count == 1, 'Exactly one -batch argument required');
@@ -61,6 +68,17 @@ warning('off','backtrace');
 warning('on','verbose');
 stats = ver('stats');
 assert(~isempty(stats), 'Statistics and Machine Learning Toolbox required');
+
+% Read-only effective MKL query of the already loaded provider, pinned
+% byte-identical probe; no setter is called and nothing is linked against MKL.
+probe_dir = fullfile(tempdir,'yale36_effective_mkl_probe');
+if ~exist(probe_dir,'dir'); mkdir(probe_dir); end
+mex('-R2018a','-ldl','-outdir',probe_dir,'-output','mkl_probe',fullfile(root,'mkl_probe.c'));
+addpath(probe_dir);
+assert(strcmp(which('mkl_probe'),fullfile(probe_dir,['mkl_probe.',mexext])), 'Unexpected MKL probe');
+outdir = fullfile(root,'out');
+mkl_probe(matlabroot,fullfile(outdir,'mkl_before.tsv'));
+provider_before = check_effective_mkl(fullfile(outdir,'mkl_before.tsv'),expected_branch);
 
 fixtures = fullfile(root,'..','fixtures');
 upstream = fullfile(root,'upstream');
@@ -87,7 +105,6 @@ end
 
 scenarios = {'baseline','clean','severe_outlier','rescaled','reversed','47_subjects'};
 profiles = {'main','ohbm','partial-pearson','partial-spearman','ridge-compat','pca'};
-outdir = fullfile(root,'out');
 if ~exist(outdir,'dir'); mkdir(outdir); end
 
 provenance = struct();
@@ -109,6 +126,8 @@ provenance.public_commit = getenv('GITHUB_SHA');
 provenance.public_ref = getenv('GITHUB_REF');
 provenance.run_attempt = getenv('GITHUB_RUN_ATTEMPT');
 provenance.mkl_num_threads = getenv('MKL_NUM_THREADS');
+provenance.effective_mkl_gate = 'loaded_provider_before_after_v1';
+provenance.expected_mkl_cbwr_branch = expected_branch;
 provenance.omp_num_threads = getenv('OMP_NUM_THREADS');
 provenance.rng_algorithm = 'twister';
 provenance.fold_policy = 'loo_sorted_training_subject_order_output';
@@ -158,6 +177,9 @@ for si = 1:numel(scenarios)
     end
 end
 assert(total == 36, 'Original 36-case run is incomplete');
+mkl_probe(matlabroot,fullfile(outdir,'mkl_after.tsv'));
+provider_after = check_effective_mkl(fullfile(outdir,'mkl_after.tsv'),expected_branch);
+assert(strcmp(provider_before,provider_after), 'Effective MKL provider changed');
 provenance.completed_case_count = total;
 write_json(fullfile(outdir,'provenance.json'),provenance);
 end
@@ -240,6 +262,47 @@ for fi = 1:numel(names)
     out.fields.(name) = words(:)';
     out.word_count = out.word_count + numel(words);
 end
+end
+
+function provider = check_effective_mkl(path,expected_branch)
+% Fail closed unless one mapped provider reports one thread and the expected
+% branch, strictly between same-provider checks. Lowercase or Fortran-only
+% exports never satisfy the exact case-sensitive names.
+required = {'MKL_Get_Max_Threads','1'; 'MKL_Domain_Get_Max_Threads:BLAS','1'; ...
+    'MKL_Domain_Get_Max_Threads:LAPACK','1'; ...
+    'MKL_CBWR_Get:BRANCH',sprintf('%d',expected_branch); ...
+    'MKL_CBWR_Get:ALL',sprintf('%d',expected_branch)};
+text = fileread(path);
+assert(~isempty(text) && text(end)==newline, 'Malformed effective MKL evidence');
+lines = strsplit(text(1:end-1),newline,'CollapseDelimiters',false);
+pre = []; post = []; seen = zeros(1,size(required,1)); providers = {};
+for k = 1:numel(lines)
+    row = strsplit(lines{k},char(9),'CollapseDelimiters',false);
+    switch row{1}
+        case 'query_unavailable'
+            error('Effective MKL query unavailable');
+        case 'provider_precheck'
+            assert(isequal(row,{'provider_precheck','same_mapped_provider'}) && isempty(pre), ...
+                'Unqualified effective MKL provider precheck');
+            pre = k;
+        case 'provider_postcheck'
+            assert(isequal(row,{'provider_postcheck','same_mapped_provider'}) && isempty(post), ...
+                'Unqualified effective MKL provider postcheck');
+            post = k;
+        case 'query'
+            assert(numel(row)==4, 'Malformed effective MKL query');
+            j = find(strcmp(required(:,1),row{2}));
+            if ~isempty(j)
+                assert(~seen(j) && ~isempty(pre) && isempty(post), 'Effective MKL query outside checks');
+                assert(strcmp(row{3},required{j,2}), 'Effective MKL %s=%s',row{2},row{3});
+                seen(j) = k;
+            end
+            providers{end+1} = row{4}; %#ok<AGROW>
+    end
+end
+assert(all(seen) && ~isempty(post), 'Missing effective MKL query or provider check');
+assert(numel(unique(providers))==1, 'Mixed effective MKL providers');
+provider = providers{1};
 end
 
 function write_json(path,record)
