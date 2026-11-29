@@ -165,6 +165,12 @@ class ProviderEvidenceTests(unittest.TestCase):
                     r.replace(r.split("\t")[3], "1" * 64) for r in wrapped], False),
                 "digest size wrong": ([r if not r.startswith("digest\t") else r.rsplit("\t", 1)[0] + "\t7" for r in wrapped], False),
                 "digest unavailable": (without("digest\tprecheck") + [f"digest_unavailable\tprecheck\t{provider}"], False),
+                "noload unavailable for the provider (after)": (wrapped + [f"noload_unavailable\t{provider}"], False),
+                "noload unavailable before the queries (after)": ([wrapped[0], f"noload_unavailable\t{provider}"] + wrapped[1:], False),
+                "before only: noload unavailable for the provider": (wrapped + [f"noload_unavailable\t{provider}"], False),
+                "before only: noload unavailable for another library": ([f"noload_unavailable\t{other}"] + wrapped, False),
+                "both phases: noload unavailable (before phase too)":
+                    ([f"noload_unavailable\t{other}"] + wrapped, False),
                 "missing digest": (without("digest\tpostcheck"), False),
                 "missing backend record": (without("backend\tglobal\tdpotrf_"), False),
                 "duplicate backend record": (wrapped + [wrapped[-1]], False),
@@ -187,6 +193,8 @@ class ProviderEvidenceTests(unittest.TestCase):
                     with self.subTest(mode=options, case=name):
                         before = default if expected == "default-match" else good
                         before_rows = after if name.startswith("both phases: ") else wrap(before)
+                        if name.startswith("before only: "):
+                            before_rows, after = after, wrapped
                         (out / "mkl_before.tsv").write_text("\n".join(before_rows) + "\n")
                         env = {k: v for k, v in os.environ.items() if k != "MKL_CBWR"}
                         if expected not in ("unset", "default-match"):

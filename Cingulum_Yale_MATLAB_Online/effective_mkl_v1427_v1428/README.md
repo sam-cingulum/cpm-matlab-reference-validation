@@ -72,8 +72,20 @@ mapped provider and all fail-closed in hash_loaded.py:
   as independent MATLAB processes; compare_arms.py gives each instrumented
   arm its own instrument_side_effects verdict against the baseline over
   every output word, so a query or verbose perturbation is attributed to
-  that instrument alone. arm_receipt.py records backend_ownership.txt and
-  rejects BACKEND_PROVIDER_OWNS_ALL without a qualified provider.
+  that instrument alone.
+- Fatal probe records: query_unavailable, digest_unavailable and
+  noload_unavailable (a loaded MATLAB math library that could not be
+  re-opened without loading, so it was never searched) each make
+  hash_loaded.py write UNQUALIFIED_PROVIDER_EVIDENCE.
+- Receipt binding: arm_receipt.py re-derives the query arm's provider,
+  effective profile and backend ownership from the complete raw phases.
+  It checks exact record grammar, fatal records, the in-process digest
+  against the post-run hash, and the same provider, identity and bytes
+  across phases. It never trusts the summary files: a summary may claim
+  less than the raw phases (UNQUALIFIED with an error and the unqualified
+  profile and backend texts), never more. Contradictions, including empty
+  raw phases or a global owner that isn't the provider behind OWNS_ALL,
+  make the receipt INCOMPLETE_OR_INVALID.
 
 The probe has not yet run on genuine MATLAB: no workflow carrying it has
 been dispatched, so its behaviour against MathWorks' bundled MKL is
