@@ -46,6 +46,35 @@ exits 1 when provider evidence is unqualified. This in-process proof
 replaces the MATLAB current getenv requirement; the initial procfs
 environment must still match exactly.
 
+Probe evidence required by D3's review (29 Nov 2026), all from the same
+mapped provider and all fail-closed in hash_loaded.py:
+- Pinned declarations and constants: the probe prints both header SHA-256
+  pins and every domain/CBWR constant it passes with its header line
+  (MKL_DOMAIN_BLAS 1 mkl_types.h:119, MKL_DOMAIN_LAPACK 5 :123,
+  MKL_CBWR_BRANCH 1 :128, MKL_CBWR_ALL ~0 = -1 :129) before the precheck;
+  the parser requires these exact values.
+- Executable mapping: each queried symbol's address must lie in an r-x,
+  non-writable /proc/self/maps record whose pathname, device and inode are
+  the provider's, before and after the queries ("symbol" rows); a name
+  exported only as data fails.
+- Provider bytes: an in-process SHA-256 and size of the provider file is
+  taken before and after the queries; both must agree with each other,
+  across phases, with the mapped identity size and with the post-run digest.
+- Backend ownership: after the postcheck the probe resolves dgemm_, ddot_
+  (BLAS), dgeqrf_ and dpotrf_ (LAPACK) through the provider handle and the
+  global scope. backend_ownership.txt is BACKEND_PROVIDER_OWNS_ALL only if
+  every entry point is executable code of the provider itself and the
+  global scope either does not define it or resolves it to the same
+  provider in both phases; otherwise BACKEND_UNPROVEN with the reason. This
+  is symbol ownership; that MKL executed the kernels is shown only by the
+  verbose arm's MKL_VERBOSE records.
+- Separate arms: uninstrumented (baseline), query-only and verbose-only run
+  as independent MATLAB processes; compare_arms.py gives each instrumented
+  arm its own instrument_side_effects verdict against the baseline over
+  every output word, so a query or verbose perturbation is attributed to
+  that instrument alone. arm_receipt.py records backend_ownership.txt and
+  rejects BACKEND_PROVIDER_OWNS_ALL without a qualified provider.
+
 The probe has not yet run on genuine MATLAB: no workflow carrying it has
 been dispatched, so its behaviour against MathWorks' bundled MKL is
 unverified until the first run.

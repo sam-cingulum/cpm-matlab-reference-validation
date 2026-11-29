@@ -1,7 +1,10 @@
 """Compare raw binary64 evidence from independently custody-verified arm archives.
 
-Arguments are the three extracted output directories. No numerical qualification
-is inferred from cross-arm equality; exact CPU model, OS, run/attempt/head and
+Arguments are the three extracted output directories: the uninstrumented
+baseline, the query-only arm and the verbose-only arm. Each instrumented arm
+gets its own side-effect verdict against the baseline (exact words of every
+output), so a query or verbose perturbation is attributed to that instrument
+alone. No numerical qualification is inferred from cross-arm equality; exact CPU model, OS, run/attempt/head and
 input bytes are required. Job-log and artifact API custody is external.
 """
 import argparse
@@ -47,7 +50,12 @@ def compare(dirs):
             actual = read_words(out/f"{name}-r1.bin",count)
             comparisons[name][arm] = sum(a == b for a,b in zip(
                 memoryview(base).cast("Q"), memoryview(actual).cast("Q")))
+    # Side effects of each instrument are judged only against the uninstrumented
+    # baseline arm, word for word over every output of the first repetition.
+    side_effects = {arm: ("NO_OBSERVED_WORD_EFFECT" if all(row[arm] == row["words"] for row in comparisons.values())
+                          else "WORD_EFFECT_OBSERVED") for arm in ARMS[1:]}
     return {"identity": identities[0], "classification": "DIAGNOSTIC_ONLY",
+            "baseline": ARMS[0], "instrument_side_effects": side_effects,
             "comparisons": comparisons, "all_exact": all(
                 row[arm] == row["words"] for row in comparisons.values() for arm in ARMS[1:])}
 

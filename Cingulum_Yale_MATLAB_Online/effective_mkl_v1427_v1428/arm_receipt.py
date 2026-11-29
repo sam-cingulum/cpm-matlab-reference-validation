@@ -15,7 +15,8 @@ CONTROLS = {"MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_CBWR": "COMPATI
 VERSION = "26.2.0.3433840 (R2026b) Update 1"
 PROVIDER_FILES = ("mkl_before.tsv", "mkl_after.tsv", "provider_qualification.txt",
                   "provider_qualification_error.txt", "loaded_library_hashes.tsv",
-                  "loaded_library_hash_scope.txt", "effective_profile.txt")
+                  "loaded_library_hash_scope.txt", "effective_profile.txt",
+                  "backend_ownership.txt")
 
 
 def require(condition, reason):
@@ -87,7 +88,8 @@ def parse_job_log(path, arm):
 
 def receipt(out, arm, job_log=None):
     result = {"arm": arm, "status": "INCOMPLETE_OR_INVALID", "strict_startup": "UNQUALIFIED",
-              "provider": "UNQUALIFIED", "effective_profile": "UNQUALIFIED", "job_log": {"status": "AWAITING_AUTHENTICATED_JOB_LOG"}}
+              "provider": "UNQUALIFIED", "effective_profile": "UNQUALIFIED",
+              "backend_ownership": "UNQUALIFIED", "job_log": {"status": "AWAITING_AUTHENTICATED_JOB_LOG"}}
     try:
         lines = (out/"entry.txt").read_text().splitlines()
         require(lines.count(f"arm={arm}") == 1 and sum(l.startswith("arm=") for l in lines) == 1,
@@ -166,10 +168,18 @@ def receipt(out, arm, job_log=None):
                     or profile != "EFFECTIVE_PROFILE_MATCH",
                     "effective profile match without qualified provider")
             result["effective_profile"] = profile
+            backend = (out/"backend_ownership.txt").read_text()
+            require(re.fullmatch(r"(BACKEND_PROVIDER_OWNS_ALL|BACKEND_UNPROVEN: [^\n|]+) \| [^\n]+\n", backend)
+                    is not None, "invalid backend ownership verdict")
+            require(provider == "SAME_MAPPED_PROVIDER_BEFORE_AFTER"
+                    or not backend.startswith("BACKEND_PROVIDER_OWNS_ALL"),
+                    "backend ownership without qualified provider")
+            result["backend_ownership"] = backend.strip()
         else:
             require(not any((out/f).exists() for f in PROVIDER_FILES), "unexpected provider evidence")
             result["provider"] = "NOT_APPLICABLE_NO_QUERY"
             result["effective_profile"] = "NOT_APPLICABLE_NO_QUERY"
+            result["backend_ownership"] = "NOT_APPLICABLE_NO_QUERY"
         result["inputs"] = {name: digest(read_words(out/f"input-{name}.bin", count))
                             for name,count in INPUTS.items()}
         result["outputs"] = {}

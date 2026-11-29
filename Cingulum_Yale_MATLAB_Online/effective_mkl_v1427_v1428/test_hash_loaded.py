@@ -44,6 +44,35 @@ class ProviderEvidenceTests(unittest.TestCase):
                     "provider_postcheck\tsame_mapped_provider",
                 ]
 
+            names = ("MKL_Get_Max_Threads", "MKL_Domain_Get_Max_Threads", "MKL_Get_Dynamic",
+                     "MKL_Get_Version_String", "MKL_CBWR_Get")
+            backend = ("dgemm_", "ddot_", "dgeqrf_", "dpotrf_")
+            pins = ["header\tmkl_service.h\t02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7",
+                    "header\tmkl_types.h\t0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4",
+                    "constant\tMKL_DOMAIN_BLAS\t1\tmkl_types.h:119", "constant\tMKL_DOMAIN_LAPACK\t5\tmkl_types.h:123",
+                    "constant\tMKL_CBWR_BRANCH\t1\tmkl_types.h:128", "constant\tMKL_CBWR_ALL\t-1\tmkl_types.h:129"]
+
+            def extras(path, phase):
+                data = path.read_bytes()
+                return ([f"symbol\t{phase}\t{name}\t{path}\tr-xp" for name in names]
+                        + [f"digest\t{phase}\t{path}\t{hashlib.sha256(data).hexdigest()}\t{len(data)}"])
+
+            def wrap(rows, path=provider, owners=None, glob=None):
+                if rows is None:
+                    return None
+                result = pins + list(rows)
+                for marker, phase, offset in (("provider_precheck\tsame_mapped_provider", "precheck", 1),
+                                              ("provider_postcheck\tsame_mapped_provider", "postcheck", 0)):
+                    if marker in result:
+                        at = result.index(marker) + offset
+                        result[at:at] = extras(path, phase)
+                owners = owners or {}
+                result += [f"backend\tprovider\t{name}\t{owners.get(name, path)}\tr-xp" for name in backend]
+                glob = glob or {}
+                result += [f"backend\tglobal\t{name}\t{glob[name][0]}\t{glob[name][1]}" if name in glob
+                           else f"backend\tglobal\t{name}\tunresolved\t-" for name in backend]
+                return result
+
             good = fixture(provider)
             default = [row.replace("\t3\t", "\t1\t") if "MKL_CBWR_Get" in row else row
                        for row in good]
@@ -101,11 +130,64 @@ class ProviderEvidenceTests(unittest.TestCase):
                 "default profile with compatible branch": (good, "unset"),
                 "compatible profile with branch off": (default, "profile"),
             }
+            cases = {name: (wrap(rows, other if name == "different provider across phases" else provider), expected)
+                     for name, (rows, expected) in cases.items()}
+            cases["different provider across phases"] = (wrap(fixture(other), other), False)
+            wrapped = wrap(good)
+
+            def edit(old, new):
+                rows = wrapped.copy()
+                rows[rows.index(old)] = new
+                return rows
+
+            def without(prefix):
+                return [r for r in wrapped if not r.startswith(prefix)]
+            symbol = f"symbol\tprecheck\tMKL_CBWR_Get\t{provider}\tr-xp"
+            post_digest = [r for r in wrapped if r.startswith("digest\tpostcheck")][0]
+            first_query = [r for r in wrapped if r.startswith("query\t")][0]
+            cases.update({
+                "missing header pin": (without("header\tmkl_types.h"), False),
+                "wrong header pin": (edit(pins[0], pins[0][:-1] + "8"), False),
+                "wrong domain constant": (edit(pins[3], "constant\tMKL_DOMAIN_LAPACK\t4\tmkl_types.h:123"), False),
+                "wrong constant line": (edit(pins[2], "constant\tMKL_DOMAIN_BLAS\t1\tmkl_types.h:120"), False),
+                "wrong CBWR ALL constant": (edit(pins[5], "constant\tMKL_CBWR_ALL\t4294967295\tmkl_types.h:129"), False),
+                "missing constant": (without("constant\tMKL_CBWR_BRANCH"), False),
+                "constant after precheck": ([r for r in wrapped if r != pins[2]][:12] + [pins[2]] + [r for r in wrapped if r != pins[2]][12:], False),
+                "missing precheck symbol": ([r for r in wrapped if r != symbol], False),
+                "missing postcheck symbols": (without("symbol\tpostcheck"), False),
+                "read-only symbol mapping": (edit(symbol, symbol.replace("r-xp", "r--p")), False),
+                "writable executable symbol": (edit(symbol, symbol.replace("r-xp", "rwxp")), False),
+                "symbol in other provider": (edit(symbol, symbol.replace(str(provider), str(other))), False),
+                "symbol after first query": ([r for r in wrapped if r != symbol][:wrapped.index(first_query)]
+                                             + [symbol] + [r for r in wrapped if r != symbol][wrapped.index(first_query):], False),
+                "provider bytes changed during queries": (edit(post_digest, post_digest.replace(post_digest.split("\t")[3], "0" * 64)), False),
+                "in-process digest disagrees with post-run": ([r if not r.startswith("digest\t") else
+                    r.replace(r.split("\t")[3], "1" * 64) for r in wrapped], False),
+                "digest size wrong": ([r if not r.startswith("digest\t") else r.rsplit("\t", 1)[0] + "\t7" for r in wrapped], False),
+                "digest unavailable": (without("digest\tprecheck") + [f"digest_unavailable\tprecheck\t{provider}"], False),
+                "missing digest": (without("digest\tpostcheck"), False),
+                "missing backend record": (without("backend\tglobal\tdpotrf_"), False),
+                "duplicate backend record": (wrapped + [wrapped[-1]], False),
+                "backend before postcheck": ([wrapped[-1]] + wrapped[:-1], False),
+                "unknown probe record": (wrapped + ["mystery\tvalue"], False),
+                "global LAPACK defined by another object": (wrap(good, provider, glob={"dgeqrf_": (other, "r-xp")}), "backend-unproven"),
+                "global BLAS not executable-mapped": (wrap(good, provider, glob={"ddot_": (provider, "not_executable_mapped")}), "backend-unproven"),
+                "global BLAS owner appears only after the queries": (wrap(good, provider, glob={"dgemm_": (provider, "r-xp")}), "backend-unproven"),
+                "BLAS owned by another object": (wrap(good, provider, {"dgemm_": other}), "backend-unproven"),
+                "both phases: global LAPACK defined by another object":
+                    (wrap(good, provider, glob={"dgeqrf_": (other, "r-xp")}), "backend-unproven"),
+                "both phases: global BLAS resolves to the provider":
+                    (wrap(good, provider, glob={"dgemm_": (provider, "r-xp")}), True),
+                "both phases: in-process digests agree but differ from post-run":
+                    ([r if not r.startswith("digest\t") else r.replace(r.split("\t")[3], "1" * 64)
+                      for r in wrapped], False),
+            })
             for options in ([], ["-O"]):
                 for name, (after, expected) in cases.items():
                     with self.subTest(mode=options, case=name):
                         before = default if expected == "default-match" else good
-                        (out / "mkl_before.tsv").write_text("\n".join(before) + "\n")
+                        before_rows = after if name.startswith("both phases: ") else wrap(before)
+                        (out / "mkl_before.tsv").write_text("\n".join(before_rows) + "\n")
                         env = {k: v for k, v in os.environ.items() if k != "MKL_CBWR"}
                         if expected not in ("unset", "default-match"):
                             env["MKL_CBWR"] = {"AUTO": "AUTO", "empty": ""}.get(expected, "COMPATIBLE")
@@ -122,7 +204,7 @@ class ProviderEvidenceTests(unittest.TestCase):
                                              capture_output=True, text=True, env=env)
                         self.assertEqual(run.returncode, 0 if expected else 1, run.stderr)
                         verdict = (out / "effective_profile.txt").read_text()
-                        if expected in (True, "default-match"):
+                        if expected in (True, "default-match", "backend-unproven"):
                             self.assertEqual(verdict, "EFFECTIVE_PROFILE_MATCH\n")
                         else:
                             self.assertTrue(verdict.startswith("EFFECTIVE_PROFILE_MISMATCH: "), verdict)
@@ -133,6 +215,11 @@ class ProviderEvidenceTests(unittest.TestCase):
                         error = (out / "provider_qualification_error.txt").read_text()
                         self.assertIn("POST_RUN_FILE_BYTES_ONLY",
                                       (out / "loaded_library_hash_scope.txt").read_text())
+                        ownership = (out / "backend_ownership.txt").read_text()
+                        if expected and expected != "backend-unproven":
+                            self.assertTrue(ownership.startswith("BACKEND_PROVIDER_OWNS_ALL | provider dgemm_="), ownership)
+                        else:
+                            self.assertTrue(ownership.startswith("BACKEND_UNPROVEN: "), ownership)
                         if expected:
                             self.assertEqual(hashes, f"{hashlib.sha256(provider.read_bytes()).hexdigest()}\t{provider}\n")
                             self.assertEqual(error, "")
