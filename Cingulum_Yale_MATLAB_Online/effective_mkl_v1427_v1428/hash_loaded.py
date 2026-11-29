@@ -20,6 +20,14 @@ separate verdict in backend_ownership.txt: every entry point must resolve, throu
 the provider handle, to an executable mapping of the provider itself, and the
 global scope must either not define it or resolve it to the same provider. Runtime execution by MKL is shown
 only by the verbose arm's MKL_VERBOSE records.
+
+structural() is the single pure validator of the raw probe phases: it reads
+only the two record files and never the filesystem they describe.
+arm_receipt.py imports it, and verdict_texts() and check_hash_listing(), so
+a receipt re-derives every summary byte from the same code. Only post_run()
+looks at the files on disk (canonical on-disk path, regular file, dev/inode/
+size equal to the probe's identity, unchanged while hashed, post-run bytes);
+its refusals are written as PostRunError and cannot be re-checked offline.
 """
 import hashlib
 import os
@@ -54,6 +62,8 @@ PROFILE_MATCH = "EFFECTIVE_PROFILE_MATCH"
 PROFILE_MISMATCH = "EFFECTIVE_PROFILE_MISMATCH"
 QUALIFIED = "SAME_MAPPED_PROVIDER_BEFORE_AFTER"
 UNQUALIFIED = "UNQUALIFIED_PROVIDER_EVIDENCE"
+MATLAB_ROOT = pathlib.PurePosixPath("/opt/hostedtoolcache/MATLAB")
+PHASES = ("mkl_before.tsv", "mkl_after.tsv")
 
 
 def require(condition, message):
@@ -61,16 +71,30 @@ def require(condition, message):
         raise ValueError(message)
 
 
+class PostRunError(ValueError):
+    """A refusal that depends on the files on disk after MATLAB exits."""
+
+
 def identity(st):
     return st.st_dev, st.st_ino, st.st_size
 
 
-def parse_phase(log, root):
+def canonical(name, root):
+    """Exact, absolute, dot-free path strictly inside the MATLAB root (no filesystem access)."""
+    path = pathlib.PurePosixPath(name)
+    return (str(path) == name and path.is_absolute() and ".." not in path.parts
+            and path != root and path.is_relative_to(root))
+
+
+def parse_phase(data, root):
+    """Pure structural validation of one probe phase (the record file's bytes only)."""
+    text = data.decode("utf-8")
+    require(text.endswith("\n") and "\r" not in text, "empty or malformed record stream")
     libraries = {}
     queries = {}
     checks = []
     headers, constants, symbols, digests, backends = {}, {}, {}, {}, {}
-    for index, line in enumerate(log.read_text().splitlines()):
+    for index, line in enumerate(text[:-1].split("\n")):
         row = line.split("\t")
         kind = row[0]
         require(kind in KNOWN, "unknown probe record")
@@ -84,12 +108,12 @@ def parse_phase(log, root):
             require(len(row) == 5 and row[1] in ("precheck", "postcheck") and row[2] in SYMBOLS
                     and (row[1], row[2]) not in symbols, "invalid symbol record")
             require(EXECUTABLE.fullmatch(row[4]) is not None, "symbol not in an executable mapping")
-            symbols[row[1], row[2]] = (index, pathlib.Path(row[3]))
+            symbols[row[1], row[2]] = (index, row[3])
         elif kind == "digest":
             require(len(row) == 5 and row[1] in ("precheck", "postcheck") and row[1] not in digests
                     and re.fullmatch(r"[0-9a-f]{64}", row[3]) and re.fullmatch(r"[1-9][0-9]*", row[4]),
                     "invalid digest record")
-            digests[row[1]] = (index, pathlib.Path(row[2]), row[3], int(row[4]))
+            digests[row[1]] = (index, row[2], row[3], int(row[4]))
         elif kind == "digest_unavailable":
             raise ValueError("in-process provider digest unavailable")
         elif kind == "noload_unavailable":
@@ -100,20 +124,19 @@ def parse_phase(log, root):
             require(len(row) == 5 and row[1] in ("provider", "global") and row[2] in BACKEND
                     and (row[1], row[2]) not in backends, "invalid backend record")
             backends[row[1], row[2]] = (index, row[3], row[4])
+        elif kind == "native_getenv":
+            require(len(row) == 3, "invalid native_getenv record")
         elif kind == "library":
             require(len(row) == 5, "invalid library identity columns")
             _, name, *fields = row
-            require(all(re.fullmatch(r"[0-9]+", value) for value in fields),
+            require(all(re.fullmatch(r"0|[1-9][0-9]*", value) for value in fields),
                     "invalid library identity integers")
-            path = pathlib.Path(name)
-            require(str(path) == name and path.is_absolute() and path.resolve(strict=True) == path
-                    and path != root and path.is_relative_to(root),
-                    "library outside canonical MATLAB root")
-            st = path.stat()
             reported = tuple(map(int, fields))
-            require(stat.S_ISREG(st.st_mode) and reported == identity(st),
-                    "library identity differs from post-run stat")
-            libraries.setdefault(path, []).append((index, reported))
+            require(reported[1] > 0 and reported[2] > 0, "nonpositive library inode or size")
+            require(canonical(name, root), "library outside canonical MATLAB root")
+            require(all(seen == reported for _, seen in libraries.get(name, [])),
+                    "library identity changed within the phase")
+            libraries.setdefault(name, []).append((index, reported))
         elif kind == "query":
             require(len(row) == 4, "invalid query columns")
             _, name, value, provider = row
@@ -128,9 +151,8 @@ def parse_phase(log, root):
                 require(value in ("0", "1"), "invalid dynamic flag")
             else:
                 require(bool(value.strip()), "empty version")
-            path = pathlib.Path(provider)
-            require(path.is_absolute() and str(path) == provider, "noncanonical query provider")
-            queries[name] = (index, path, value)
+            require(canonical(provider, root), "noncanonical query provider")
+            queries[name] = (index, provider, value)
         elif kind in ("provider_precheck", "provider_postcheck"):
             require(row == [kind, "same_mapped_provider"], "unqualified provider check")
             checks.append((kind, index))
@@ -170,22 +192,81 @@ def parse_phase(log, root):
             and any(max(positions) < index < post for index, _ in observations),
             "provider identity does not bracket queries")
     owners = {key: (owner, perms) for key, (_, owner, perms) in backends.items()}
-    return provider, observations[0][1], {
-        path: entries[0][1] for path, entries in libraries.items()
-    }, {name: value for name, (_, _, value) in queries.items()}, digests["precheck"][2], owners
+    return {"provider": provider, "identity": observations[0][1],
+            "libraries": {path: entries[0][1] for path, entries in libraries.items()},
+            "values": {name: value for name, (_, _, value) in queries.items()},
+            "digest": digests["precheck"][2], "owners": owners}
+
+
+def structural(out, root=MATLAB_ROOT):
+    """Every check on the two raw phases that needs no file but the record files."""
+    phases = []
+    for name in PHASES:
+        data = (out / name).read_bytes()
+        try:
+            phases.append(parse_phase(data, root))
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from None
+    before, after = phases
+    require(before["provider"] == after["provider"] and before["identity"] == after["identity"],
+            "provider changed across phases")
+    require(before["digest"] == after["digest"], "provider bytes changed across phases")
+    for path in before["libraries"].keys() & after["libraries"].keys():
+        require(before["libraries"][path] == after["libraries"][path], "library changed across phases")
+    return {"provider": before["provider"], "digest": before["digest"],
+            "libraries": before["libraries"] | after["libraries"], "before": before, "after": after}
+
+
+def post_run(evidence, root):
+    """Hash every observed library after MATLAB exits; the only filesystem checks."""
+    lines = []
+    try:
+        require(pathlib.Path(root).resolve(strict=True) == pathlib.Path(root), "MATLAB root not canonical on disk")
+        for name in sorted(evidence["libraries"]):
+            expected = evidence["libraries"][name]
+            path = pathlib.Path(name)
+            require(path.resolve(strict=True) == path, "library path not canonical on disk")
+            with path.open("rb") as handle:
+                st = os.fstat(handle.fileno())
+                require(stat.S_ISREG(st.st_mode) and identity(st) == expected,
+                        "library identity differs from post-run stat")
+                digest = hashlib.sha256()
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+                require(identity(os.fstat(handle.fileno())) == expected
+                        and identity(path.stat()) == expected,
+                        "library changed during post-run hash")
+            if name == evidence["provider"]:
+                require(digest.hexdigest() == evidence["digest"],
+                        "post-run provider digest differs from in-process digest")
+            lines.append(f"{digest.hexdigest()}\t{name}\n")
+    except (OSError, ValueError) as exc:
+        raise PostRunError(f"{type(exc).__name__}: {exc}") from None
+    return "".join(lines)
+
+
+def check_hash_listing(text, evidence):
+    """The post-run listing must hold exactly the observed libraries, in order, and the in-process digest."""
+    require(text.endswith("\n") and "\r" not in text, "library hash listing malformed")
+    rows = [line.split("\t") for line in text[:-1].split("\n")]
+    require(all(len(row) == 2 and re.fullmatch(r"[0-9a-f]{64}", row[0]) for row in rows),
+            "library hash listing grammar")
+    require([row[1] for row in rows] == sorted(evidence["libraries"]), "library hash listing paths")
+    require(dict((row[1], row[0]) for row in rows)[evidence["provider"]] == evidence["digest"],
+            "post-run provider digest differs from in-process digest")
 
 
 def backend_problems(phase, owners, provider):
     problems = []
     for name in BACKEND:
         owner, perms = owners["provider", name]
-        if owner != str(provider) or EXECUTABLE.fullmatch(perms) is None:
+        if owner != provider or EXECUTABLE.fullmatch(perms) is None:
             problems.append(f"{phase} {name} owned by {owner} ({perms})")
         # A global definition elsewhere would make the BLAS/LAPACK backend
         # ambiguous; global absence (RTLD_LOCAL loading) is acceptable.
         owner, perms = owners["global", name]
         if not ((owner, perms) == ("unresolved", "-")
-                or (owner == str(provider) and EXECUTABLE.fullmatch(perms) is not None)):
+                or (owner == provider and EXECUTABLE.fullmatch(perms) is not None)):
             problems.append(f"{phase} global {name} owned by {owner} ({perms})")
     return problems
 
@@ -206,7 +287,22 @@ def profile_problems(phase, values, profile):
     return problems
 
 
-def qualify(out, root):
+def verdict_texts(evidence, profile):
+    """Exact backend_ownership.txt and effective_profile.txt bytes for qualified evidence."""
+    before, after, provider = evidence["before"], evidence["after"], evidence["provider"]
+    ownership = (backend_problems("before", before["owners"], provider)
+                 + backend_problems("after", after["owners"], provider))
+    if before["owners"] != after["owners"]:
+        ownership.append("backend owners changed across phases")
+    backend = ((BACKEND_OWNED if not ownership else BACKEND_UNPROVEN + ": " + "; ".join(ownership))
+               + " | " + backend_summary(after["owners"]) + "\n")
+    problems = (profile_problems("before", before["values"], profile)
+                + profile_problems("after", after["values"], profile))
+    verdict = PROFILE_MATCH + "\n" if not problems else PROFILE_MISMATCH + ": " + "; ".join(problems) + "\n"
+    return backend, verdict
+
+
+def qualify(out, root=MATLAB_ROOT):
     status = out / "provider_qualification.txt"
     status.write_text(UNQUALIFIED + "\n")
     hashes = out / "loaded_library_hashes.tsv"
@@ -220,46 +316,19 @@ def qualify(out, root):
     backend = out / "backend_ownership.txt"
     backend.write_text(BACKEND_UNPROVEN + ": provider evidence unqualified\n")
     try:
-        before, before_id, before_libs, before_values, before_digest, before_owners = parse_phase(out / "mkl_before.tsv", root)
-        after, after_id, after_libs, after_values, after_digest, after_owners = parse_phase(out / "mkl_after.tsv", root)
-        require(before == after and before_id == after_id, "provider changed across phases")
-        require(before_digest == after_digest, "provider bytes changed across phases")
-        for path in before_libs.keys() & after_libs.keys():
-            require(before_libs[path] == after_libs[path], "library changed across phases")
-        records = before_libs | after_libs
-        lines = []
-        for path, expected in sorted(records.items()):
-            with path.open("rb") as handle:
-                require(identity(os.fstat(handle.fileno())) == expected,
-                        "library changed before post-run hash")
-                digest = hashlib.sha256()
-                for block in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(block)
-                require(identity(os.fstat(handle.fileno())) == expected
-                        and identity(path.stat()) == expected,
-                        "library changed during post-run hash")
-            lines.append(f"{digest.hexdigest()}\t{path}\n")
-            if path == before:
-                require(digest.hexdigest() == before_digest, "post-run provider digest differs from in-process digest")
-        hashes.write_text("".join(lines))
+        evidence = structural(out, root)
+        listing = post_run(evidence, root)
     except (OSError, ValueError) as exc:
         error.write_text(f"{type(exc).__name__}: {exc}\n")
         print(f"{UNQUALIFIED}: {exc}", file=sys.stderr)
         return False
+    hashes.write_text(listing)
     status.write_text(QUALIFIED + "\n")
-    ownership = backend_problems("before", before_owners, before) + backend_problems("after", after_owners, after)
-    if before_owners != after_owners:
-        ownership.append("backend owners changed across phases")
-    backend.write_text((BACKEND_OWNED if not ownership else BACKEND_UNPROVEN + ": " + "; ".join(ownership))
-                       + " | " + backend_summary(after_owners) + "\n")
-    profile = os.environ.get("MKL_CBWR")
-    problems = (profile_problems("before", before_values, profile)
-                + profile_problems("after", after_values, profile))
-    verdict.write_text(PROFILE_MATCH + "\n" if not problems
-                       else PROFILE_MISMATCH + ": " + "; ".join(problems) + "\n")
+    backend_text, profile_text = verdict_texts(evidence, os.environ.get("MKL_CBWR"))
+    backend.write_text(backend_text)
+    verdict.write_text(profile_text)
     return True
 
 
 if __name__ == "__main__":
-    sys.exit(0 if qualify(pathlib.Path(sys.argv[1]),
-                          pathlib.Path("/opt/hostedtoolcache/MATLAB").resolve()) else 1)
+    sys.exit(0 if qualify(pathlib.Path(sys.argv[1])) else 1)

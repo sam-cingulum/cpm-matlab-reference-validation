@@ -1,6 +1,7 @@
 """Diagnostic receipt; raw job log is supplied only after API custody verification."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
@@ -24,124 +25,55 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-# Independent re-derivation of the query arm's provider, profile and backend
-# verdicts from the complete raw probe phases (D3, 29 Nov). The summary files
-# written by hash_loaded.py must agree with it; otherwise the receipt is invalid.
-QUALIFIED, UNQUALIFIED = "SAME_MAPPED_PROVIDER_BEFORE_AFTER", "UNQUALIFIED_PROVIDER_EVIDENCE"
-UNQUALIFIED_PROFILE = "EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified"
-UNQUALIFIED_BACKEND = "BACKEND_UNPROVEN: provider evidence unqualified"
+# The query arm's summaries are re-derived from the raw probe phases with the
+# same pure validator hash_loaded.py uses (structural, verdict_texts,
+# check_hash_listing), so the two cannot drift (D3 and Watson, 29 Nov). Every
+# summary byte must equal what that code yields from the receipt's own bytes.
+# Only hash_loaded's post-run filesystem checks (on-disk canonical path, regular
+# file, dev/inode/size against stat, unchanged while hashed, non-provider
+# library bytes) cannot be repeated offline; a refusal there is a PostRunError.
+_spec = importlib.util.spec_from_file_location("cpm_hash_loaded", pathlib.Path(__file__).with_name("hash_loaded.py"))
+hl = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hl)
+QUALIFIED, UNQUALIFIED = hl.QUALIFIED, hl.UNQUALIFIED
+UNQUALIFIED_PROFILE = hl.PROFILE_MISMATCH + ": provider evidence unqualified"
+UNQUALIFIED_BACKEND = hl.BACKEND_UNPROVEN + ": provider evidence unqualified"
 HASH_SCOPE = "POST_RUN_FILE_BYTES_ONLY; mapped identity observed in MATLAB"
-RAW_COLUMNS = {"header": 3, "constant": 4, "library": 5, "provider_precheck": 2, "provider_postcheck": 2,
-               "symbol": 5, "digest": 5, "query": 4, "backend": 5, "native_getenv": 3}
-RAW_FATAL = {"query_unavailable", "digest_unavailable", "noload_unavailable"}
-RAW_HEADERS = {"mkl_service.h": "02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7",
-               "mkl_types.h": "0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4"}
-RAW_CONSTANTS = {"MKL_DOMAIN_BLAS": ["1", "mkl_types.h:119"], "MKL_DOMAIN_LAPACK": ["5", "mkl_types.h:123"],
-                 "MKL_CBWR_BRANCH": ["1", "mkl_types.h:128"], "MKL_CBWR_ALL": ["-1", "mkl_types.h:129"]}
-RAW_SYMBOLS = ("MKL_Get_Max_Threads", "MKL_Domain_Get_Max_Threads", "MKL_Get_Dynamic",
-               "MKL_Get_Version_String", "MKL_CBWR_Get")
-RAW_QUERIES = ("MKL_Get_Max_Threads", "MKL_Domain_Get_Max_Threads:BLAS", "MKL_Domain_Get_Max_Threads:LAPACK",
-               "MKL_Get_Dynamic", "MKL_Get_Version_String", "MKL_CBWR_Get:BRANCH", "MKL_CBWR_Get:ALL")
-RAW_BACKEND = ("dgemm_", "ddot_", "dgeqrf_", "dpotrf_")
-PROFILE_BRANCH = "3"  # job profile MKL_CBWR=COMPATIBLE -> MKL_CBWR_COMPATIBLE (pinned mkl_types.h)
-EXEC = re.compile(r"r-x[ps]")
+POST_RUN_REFUSAL = re.compile(r"PostRunError: [^\n]+\n")
 
 
-class RawUnproven(Exception):
-    """The raw phase cannot qualify a provider (honest UNPROVEN, not a malformed receipt)."""
-
-
-def raw_phase(path):
-    text = path.read_text()
-    if not text:
-        raise RawUnproven(f"{path.name} empty")
-    require(text.endswith("\n") and "\r" not in text, f"{path.name}: malformed record stream")
-    rows = [line.split("\t") for line in text[:-1].split("\n")]
-    for row in rows:
-        if row[0] in RAW_FATAL:
-            raise RawUnproven(f"{path.name}: {row[0]}")
-        require(RAW_COLUMNS.get(row[0]) == len(row), f"{path.name}: invalid record grammar {row[0]}")
-    kinds = [row[0] for row in rows]
-    if kinds.count("provider_precheck") != 1 or kinds.count("provider_postcheck") != 1:
-        raise RawUnproven(f"{path.name}: provider checks missing or duplicated")
-    pre, post = kinds.index("provider_precheck"), kinds.index("provider_postcheck")
-    require(rows[pre][1] == rows[post][1] == "same_mapped_provider" and pre < post, f"{path.name}: checks")
-    require({r[1]: r[2] for r in rows if r[0] == "header"} == RAW_HEADERS and kinds.count("header") == 2,
-            f"{path.name}: header pins")
-    require({r[1]: r[2:] for r in rows if r[0] == "constant"} == RAW_CONSTANTS and kinds.count("constant") == 4,
-            f"{path.name}: constants")
-    require(all(i < pre for i, k in enumerate(kinds) if k in ("header", "constant")), f"{path.name}: pin order")
-    queries = [(i, r) for i, r in enumerate(rows) if r[0] == "query"]
-    names = [r[1] for _, r in queries]
-    require(sorted(names) == sorted(RAW_QUERIES) and all(pre < i < post for i, _ in queries),
-            f"{path.name}: query set or placement")
-    providers = {r[3] for _, r in queries}
-    if len(providers) != 1:
-        raise RawUnproven(f"{path.name}: mixed query providers")
-    provider = providers.pop()
-    first, last = min(i for i, _ in queries), max(i for i, _ in queries)
-    symbols = [(i, r) for i, r in enumerate(rows) if r[0] == "symbol"]
-    require(sorted((r[1], r[2]) for _, r in symbols)
-            == sorted((p, n) for p in ("precheck", "postcheck") for n in RAW_SYMBOLS), f"{path.name}: symbol set")
-    require(all((pre < i < first) if r[1] == "precheck" else (last < i < post) for i, r in symbols),
-            f"{path.name}: symbol placement")
-    if not all(r[3] == provider and EXEC.fullmatch(r[4]) for _, r in symbols):
-        raise RawUnproven(f"{path.name}: query symbol outside an executable provider mapping")
-    digests = [(i, r) for i, r in enumerate(rows) if r[0] == "digest"]
-    require([r[1] for _, r in digests] == ["precheck", "postcheck"]
-            and pre < digests[0][0] < first and last < digests[1][0] < post
-            and all(re.fullmatch("[0-9a-f]{64}", r[3]) and re.fullmatch("[1-9][0-9]*", r[4]) for _, r in digests),
-            f"{path.name}: digest records")
-    if not (digests[0][1][2:] == digests[1][1][2:] and digests[0][1][2] == provider):
-        raise RawUnproven(f"{path.name}: provider bytes changed or digest of another file")
-    ids = {tuple(r[2:]) for r in rows if r[0] == "library" and r[1] == provider}
-    require(all(re.fullmatch("[0-9]+", v) for r in rows if r[0] == "library" for v in r[2:]),
-            f"{path.name}: library identity integers")
-    if len(ids) != 1:
-        raise RawUnproven(f"{path.name}: provider identity missing or changed")
-    backends = {}
-    for i, r in enumerate(rows):
-        if r[0] == "backend":
-            require(r[1] in ("provider", "global") and r[2] in RAW_BACKEND and (r[1], r[2]) not in backends
-                    and i > post, f"{path.name}: backend record")
-            backends[r[1], r[2]] = (r[3], r[4])
-    require(len(backends) == 8, f"{path.name}: backend set")
-    values = {r[1]: r[2] for _, r in queries}
-    return {"provider": provider, "identity": ids.pop(), "digest": digests[0][1][3], "size": digests[0][1][4],
-            "values": values, "owners": backends}
-
-
-def recompute(out):
-    """Provider, profile and backend verdicts from the raw phases alone."""
+def recompute(out, root=hl.MATLAB_ROOT, profile=CONTROLS["MKL_CBWR"]):
+    """What hash_loaded.py writes, from the raw phases alone (post-run checks aside)."""
     try:
-        before, after = raw_phase(out/"mkl_before.tsv"), raw_phase(out/"mkl_after.tsv")
-        if any(before[k] != after[k] for k in ("provider", "identity", "digest", "size")):
-            raise RawUnproven("provider, identity or bytes changed across phases")
-        require((out/"loaded_library_hash_scope.txt").read_text() == HASH_SCOPE + "\n", "library hash scope")
-        hashes = [line.split("\t") for line in (out/"loaded_library_hashes.tsv").read_text().splitlines()]
-        require(all(len(r) == 2 and re.fullmatch("[0-9a-f]{64}", r[0]) for r in hashes), "library hash grammar")
-        if [r[0] for r in hashes if r[1] == before["provider"]] != [before["digest"]]:
-            raise RawUnproven("post-run provider digest differs from the in-process digest")
-    except RawUnproven as exc:
-        return {"provider": UNQUALIFIED, "reason": str(exc)}
-    profile = [f"{phase} {name}={p['values'][name]}" for phase, p in (("before", before), ("after", after))
-               for name in RAW_QUERIES if (name.startswith("MKL_CBWR_Get") and p["values"][name] != PROFILE_BRANCH)
-               or (name.startswith(("MKL_Get_Max", "MKL_Domain")) and p["values"][name] != "1")]
-    problems = []
-    for phase, p in (("before", before), ("after", after)):
-        for name in RAW_BACKEND:
-            owner, perms = p["owners"]["provider", name]
-            if owner != p["provider"] or not EXEC.fullmatch(perms):
-                problems.append(f"{phase} {name}")
-            owner, perms = p["owners"]["global", name]
-            if not ((owner, perms) == ("unresolved", "-") or (owner == p["provider"] and EXEC.fullmatch(perms))):
-                problems.append(f"{phase} global {name}")
-    if before["owners"] != after["owners"]:
-        problems.append("owners changed")
-    summary = "; ".join(f"{s} {n}={after['owners'][s, n][0]}" for s in ("provider", "global") for n in RAW_BACKEND)
-    return {"provider": QUALIFIED, "provider_path": before["provider"], "digest": before["digest"],
-            "profile_match": not profile, "profile_problems": profile,
-            "backend_owned": not problems, "backend_problems": problems, "backend_summary": summary}
+        evidence = hl.structural(out, root)
+    except ValueError as exc:
+        return {"provider": UNQUALIFIED, "error": f"{type(exc).__name__}: {exc}\n"}
+    backend, verdict = hl.verdict_texts(evidence, profile)
+    return {"provider": QUALIFIED, "evidence": evidence, "backend": backend, "profile": verdict}
+
+
+def check_query_summaries(out, raw):
+    """Bind every summary file to the raw phases; returns the receipt fields."""
+    text = {f: (out/f).read_text() for f in PROVIDER_FILES[2:]}
+    status, error = text["provider_qualification.txt"], text["provider_qualification_error.txt"]
+    require(text["loaded_library_hash_scope.txt"] == HASH_SCOPE + "\n", "library hash scope")
+    require(status in (QUALIFIED + "\n", UNQUALIFIED + "\n"), "invalid query provider status")
+    unqualified = (text["effective_profile.txt"] == UNQUALIFIED_PROFILE + "\n"
+                   and text["backend_ownership.txt"] == UNQUALIFIED_BACKEND + "\n"
+                   and text["loaded_library_hashes.tsv"] == "")
+    if raw["provider"] == UNQUALIFIED:
+        require(status == UNQUALIFIED + "\n" and error == raw["error"] and unqualified,
+                "summaries contradict the raw phases' rejection")
+        return {"provider_reason": raw["error"].strip()}
+    if status == UNQUALIFIED + "\n":
+        require(POST_RUN_REFUSAL.fullmatch(error) is not None and unqualified,
+                "summaries claim more than the unqualified raw phases")
+        return {"provider_reason": "hash_loaded post-run: " + error.strip()}
+    require(error == "", "provider error with qualified raw phases")
+    require(text["effective_profile.txt"] == raw["profile"], "effective profile summary contradicts the raw phases")
+    require(text["backend_ownership.txt"] == raw["backend"], "backend ownership summary contradicts the raw phases")
+    hl.check_hash_listing(text["loaded_library_hashes.tsv"], raw["evidence"])
+    return {"provider_path": raw["evidence"]["provider"], "provider_sha256": raw["evidence"]["digest"]}
 
 
 def read_words(path, count):
@@ -277,30 +209,10 @@ def receipt(out, arm, job_log=None):
         if arm == "query-only":
             require(all((out/f).is_file() for f in PROVIDER_FILES), "missing query provider receipt")
             raw = recompute(out)
+            result.update(check_query_summaries(out, raw))
             provider = (out/"provider_qualification.txt").read_text()
-            error = (out/"provider_qualification_error.txt").read_text()
             profile = (out/"effective_profile.txt").read_text()
             backend = (out/"backend_ownership.txt").read_text()
-            # A summary may claim less than the raw phases (hash_loaded also checks post-run
-            # file identity), never more.
-            require(provider in (QUALIFIED + "\n", UNQUALIFIED + "\n"), "invalid query provider status")
-            require(provider == UNQUALIFIED + "\n" or raw["provider"] == QUALIFIED,
-                    "provider summary contradicts the raw phases")
-            if provider == QUALIFIED + "\n":
-                require(error == "", "provider error with qualified raw phases")
-                require(profile == "EFFECTIVE_PROFILE_MATCH\n" if raw["profile_match"]
-                        else profile.startswith("EFFECTIVE_PROFILE_MISMATCH: "),
-                        "effective profile summary contradicts the raw phases")
-                verdict = re.fullmatch(r"(BACKEND_PROVIDER_OWNS_ALL|BACKEND_UNPROVEN: [^\n|]+) \| ([^\n]+)\n", backend)
-                require(verdict is not None and verdict.group(2) == raw["backend_summary"]
-                        and verdict.group(1).startswith("BACKEND_PROVIDER_OWNS_ALL") == raw["backend_owned"],
-                        "backend ownership summary contradicts the raw phases")
-                result["provider_path"], result["provider_sha256"] = raw["provider_path"], raw["digest"]
-            else:
-                require(error != "" and profile == UNQUALIFIED_PROFILE + "\n"
-                        and backend == UNQUALIFIED_BACKEND + "\n",
-                        "summaries claim more than the unqualified raw phases")
-                result["provider_reason"] = raw.get("reason", "hash_loaded: " + error.strip())
             result["provider"] = provider.strip()
             result["effective_profile"] = profile.strip()
             result["backend_ownership"] = backend.strip()
