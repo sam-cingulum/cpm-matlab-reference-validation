@@ -127,7 +127,10 @@ addpath(probe_dir);
 assert(strcmp(which('mkl_probe'),fullfile(probe_dir,['mkl_probe.',mexext])), 'Unexpected MKL probe');
 outdir = fullfile(root,'out');
 mkl_probe(matlabroot,fullfile(outdir,'mkl_before.tsv'));
-provider_before = check_effective_mkl(fullfile(outdir,'mkl_before.tsv'),expected_branch);
+% Pre-call gate (D3 hold, 29 Nov): CPM's shared validator decides on the complete
+% before phase (headers, constants, queries, symbols, digests, identities, backend
+% records, failure markers, thread limits and CBWR) ahead of the first original call.
+run_effective_gate(root,'before',outdir,cbwr);
 
 fixtures = fullfile(root,'..','fixtures');
 upstream = fullfile(root,'upstream');
@@ -178,7 +181,7 @@ provenance.public_commit = getenv('GITHUB_SHA');
 provenance.public_ref = getenv('GITHUB_REF');
 provenance.run_attempt = getenv('GITHUB_RUN_ATTEMPT');
 provenance.mkl_num_threads = getenv('MKL_NUM_THREADS');
-provenance.effective_mkl_gate = 'loaded_provider_before_after_v1';
+provenance.effective_mkl_gate = 'shared_validator_precall_postcall_v2';
 provenance.expected_mkl_cbwr_branch = expected_branch;
 provenance.omp_num_threads = getenv('OMP_NUM_THREADS');
 provenance.rng_algorithm = 'twister';
@@ -230,8 +233,9 @@ for si = 1:numel(scenarios)
 end
 assert(total == 36, 'Original 36-case run is incomplete');
 mkl_probe(matlabroot,fullfile(outdir,'mkl_after.tsv'));
-provider_after = check_effective_mkl(fullfile(outdir,'mkl_after.tsv'),expected_branch);
-assert(strcmp(provider_before,provider_after), 'Effective MKL provider changed');
+% Post-call gate: the same validator on both phases (provider, identity and bytes
+% unchanged across phases; effective profile matched before and after).
+run_effective_gate(root,'after',outdir,cbwr);
 provenance.completed_case_count = total;
 write_json(fullfile(outdir,'provenance.json'),provenance);
 end
@@ -316,45 +320,29 @@ for fi = 1:numel(names)
 end
 end
 
-function provider = check_effective_mkl(path,expected_branch)
-% Fail closed unless one mapped provider reports one thread and the expected
-% branch, strictly between same-provider checks. Lowercase or Fortran-only
-% exports never satisfy the exact case-sensitive names.
-required = {'MKL_Get_Max_Threads','1'; 'MKL_Domain_Get_Max_Threads:BLAS','1'; ...
-    'MKL_Domain_Get_Max_Threads:LAPACK','1'; ...
-    'MKL_CBWR_Get:BRANCH',sprintf('%d',expected_branch); ...
-    'MKL_CBWR_Get:ALL',sprintf('%d',expected_branch)};
-text = fileread(path);
-assert(~isempty(text) && text(end)==newline, 'Malformed effective MKL evidence');
-lines = strsplit(text(1:end-1),newline,'CollapseDelimiters',false);
-pre = []; post = []; seen = zeros(1,size(required,1)); providers = {};
-for k = 1:numel(lines)
-    row = strsplit(lines{k},char(9),'CollapseDelimiters',false);
-    switch row{1}
-        case 'query_unavailable'
-            error('Effective MKL query unavailable');
-        case 'provider_precheck'
-            assert(isequal(row,{'provider_precheck','same_mapped_provider'}) && isempty(pre), ...
-                'Unqualified effective MKL provider precheck');
-            pre = k;
-        case 'provider_postcheck'
-            assert(isequal(row,{'provider_postcheck','same_mapped_provider'}) && isempty(post), ...
-                'Unqualified effective MKL provider postcheck');
-            post = k;
-        case 'query'
-            assert(numel(row)==4, 'Malformed effective MKL query');
-            j = find(strcmp(required(:,1),row{2}));
-            if ~isempty(j)
-                assert(~seen(j) && ~isempty(pre) && isempty(post), 'Effective MKL query outside checks');
-                assert(strcmp(row{3},required{j,2}), 'Effective MKL %s=%s',row{2},row{3});
-                seen(j) = k;
-            end
-            providers{end+1} = row{4}; %#ok<AGROW>
-    end
+function run_effective_gate(root,phase,outdir,cbwr)
+% Fail closed unless effective_gate.py (CPM's pinned hash_loaded.py functions, no
+% second parser) writes exactly its match line. Python runs as a child process
+% without MATLAB's library path; it reads the probe records and touches no MKL.
+gate = fullfile(root,'effective_gate.py');
+names = struct('before','precall_gate.txt','after','postcall_gate.txt');
+matches = struct('before','PRECALL_EFFECTIVE_PROFILE_MATCH','after','POSTCALL_EFFECTIVE_PROFILE_MATCH');
+verdict = fullfile(outdir,names.(phase));
+if exist(verdict,'file'); delete(verdict); end
+command = sprintf('/usr/bin/env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I -B %s %s %s %s', ...
+    shell_word(gate),phase,shell_word(outdir),cbwr);
+[status,message] = system(command);
+fprintf('%s',message);
+fid = fopen(verdict,'rb');
+assert(fid >= 0, 'Effective MKL %s gate wrote no verdict',phase);
+text = fread(fid,Inf,'*uint8').';
+fclose(fid);
+assert(status == 0 && isequal(text,uint8([matches.(phase) newline])), ...
+    'Effective MKL %s gate refused',phase);
 end
-assert(all(seen) && ~isempty(post), 'Missing effective MKL query or provider check');
-assert(numel(unique(providers))==1, 'Mixed effective MKL providers');
-provider = providers{1};
+
+function word = shell_word(text)
+word = ['''' strrep(text,'''','''\''''') ''''];
 end
 
 function write_json(path,record)

@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
-          echo '3cb1aca1149665a665835f7c6ad9172c21001d5ac7bf0e53bbb4a9139a0ab7d1' " $d/run_yale36_original_only.m" | sha256sum -c -
+          echo 'efea14e17234d14fee8247b820825d8798b95fc7ec7c3a09517ca8554f68af65' " $d/run_yale36_original_only.m" | sha256sum -c -
+          echo 'c7ad0047a3e8f66d4c9258fa30dc8d96d10a96e8488cf40b423163303d5041ab' " $d/effective_gate.py" | sha256sum -c -
           echo '0d249fb3acf7fcc759ccb112b719647d20e52bb7f18fb6f4959804d4bf890617' " $d/mkl_probe.c" | sha256sum -c -
           echo '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2' " $d/hash_loaded.py" | sha256sum -c -
           echo '1eacd443514200faa18629cf1974c9c9ff909b13e9d9b5b5f87245cea39ab169' " $d/public_fixtures.sha256" | sha256sum -c -
@@ -58,7 +59,7 @@ jobs:
             echo 'Job CBWR=${{ matrix.cbwr }}'
             uname -a
             lscpu
-            sha256sum "$d/run_yale36_original_only.m" "$d/public_fixtures.sha256" "$d/mkl_probe.c" "$d/hash_loaded.py"
+            sha256sum "$d/run_yale36_original_only.m" "$d/public_fixtures.sha256" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/effective_gate.py"
             sha256sum -c "$d/public_fixtures.sha256"
           } > "$d/out/original_cpu.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
@@ -194,25 +195,52 @@ jobs:
               text = (output / name).read_bytes().decode('utf-8')
               assert '\r' not in text, name
               return text
-          provenance = json.loads((output / 'provenance.json').read_bytes())
-          assert provenance['classification'] == 'YALE36_ORIGINAL_ONLY_MATHWORKS_R2026B_BINARY64'
-          assert provenance['release'] == '2026b' and 'Update 1' in provenance['runtime_version']
-          assert provenance['completed_case_count'] == 36
-          # Owner-approved gate (29 Nov): current getenv MKL_NUM_THREADS is recorded only.
-          assert isinstance(provenance['mkl_num_threads'], str)
-          assert provenance['effective_mkl_gate'] == 'loaded_provider_before_after_v1'
-          assert provenance['omp_num_threads'] == '1'
-          assert provenance['max_computation_threads'] == 1
+          def lf_lines(name):
+              # Generated line evidence: non-empty, LF-terminated, tab or printable characters only
+              # (no CR, NEL, U+2028 or other controls that a different reader could split on).
+              text = exact(name)
+              assert text.endswith('\n') and all(c in '\n\t' or c.isprintable() for c in text), name
+              return text[:-1].split('\n')
+          def strict_json(name):
+              # MATLAB write_json: one jsonencode line plus LF. Duplicate keys and NaN/Infinity refused.
+              text = exact(name)
+              assert text.endswith('\n') and '\n' not in text[:-1], name
+              def unique(pairs):
+                  result = {}
+                  for key, value in pairs:
+                      assert key not in result, (name, key)
+                      result[key] = value
+                  return result
+              def constant(value):
+                  raise ValueError(f'{name}: non-finite JSON number {value}')
+              return json.loads(text, object_pairs_hook=unique, parse_constant=constant)
+          def same(value, expected):
+              # Type-exact equality: true is not 1, 1.0 is not 1, '1' is not 1.
+              if type(value) is not type(expected):
+                  return False
+              if type(value) is list:
+                  return len(value) == len(expected) and all(same(a, b) for a, b in zip(value, expected))
+              if type(value) is dict:
+                  return value.keys() == expected.keys() and all(same(value[k], expected[k]) for k in value)
+              return value == expected
+          provenance = strict_json('provenance.json')
+          assert same(provenance['classification'], 'YALE36_ORIGINAL_ONLY_MATHWORKS_R2026B_BINARY64')
+          assert same(provenance['release'], '2026b') and type(provenance['runtime_version']) is str and 'Update 1' in provenance['runtime_version']
+          assert same(provenance['completed_case_count'], 36) and same(provenance['expected_case_count'], 36)
+          # Owner-approved gate (29 Nov): current getenv MKL_NUM_THREADS is recorded only (any
+          # string), but it must be the same value in every record of it (bound below).
+          assert type(provenance['mkl_num_threads']) is str
+          assert same(provenance['effective_mkl_gate'], 'shared_validator_precall_postcall_v2')
+          assert same(provenance['omp_num_threads'], '1')
+          assert same(provenance['max_computation_threads'], 1)
           # Startup route from genuine run 46140403066 (pinned helper 9450d17e): MATLAB
           # receives -batch once, -r never; the -batch token has the helper's form.
           for key, value in (('argv_single_comp_thread_count', 1), ('argv_batch_count', 1), ('argv_r_count', 0)):
-              assert type(provenance[key]) is int and provenance[key] == value, key
-          assert provenance['argv_batch_command'] == 'MATCH'
+              assert same(provenance[key], value), key
+          assert same(provenance['argv_batch_command'], 'MATCH')
           census_flags = ['-singleCompThread', '-batch', '-r', '-nodesktop', '-nosplash', '-noAppIcon',
                           '-nojvm', '-nodisplay', '-logfile', '-sd', '-useStartupFolderPref', '-softwareopengl']
-          census_text = exact('argv_census.tsv')
-          assert census_text.endswith('\n')
-          census = [line.split('\t') for line in census_text[:-1].split('\n')]
+          census = [line.split('\t') for line in lf_lines('argv_census.tsv')]
           assert census[0] == ['cmdline', 'OK']
           census = census[1:]
           assert [row[0] for row in census] == ['argc', *['flag'] * len(census_flags), 'other', 'batch_command']
@@ -225,14 +253,14 @@ jobs:
           assert argc - 1 == sum(flag_counts) + other and other >= 1
           assert (counts['-singleCompThread'], counts['-batch'], counts['-r']) == (1, 1, 0)
           assert census[-1][1] == 'MATCH'
-          assert type(provenance['argv_argc']) is int and provenance['argv_argc'] == argc
+          assert same(provenance['argv_argc'], argc)
           expected_cbwr = '' if '${{ matrix.cbwr }}' == 'DEFAULT' else '${{ matrix.cbwr }}'
-          assert provenance['mkl_cbwr'] == expected_cbwr
-          assert provenance['initial_mkl_num_threads'] == '1'
-          assert provenance['initial_omp_num_threads'] == '1'
-          assert provenance['initial_mkl_cbwr'] == expected_cbwr
+          assert same(provenance['mkl_cbwr'], expected_cbwr)
+          assert same(provenance['initial_mkl_num_threads'], '1')
+          assert same(provenance['initial_omp_num_threads'], '1')
+          assert same(provenance['initial_mkl_cbwr'], expected_cbwr)
           expected_branch = 1 if '${{ matrix.cbwr }}' == 'DEFAULT' else 3
-          assert type(provenance['expected_mkl_cbwr_branch']) is int and provenance['expected_mkl_cbwr_branch'] == expected_branch
+          assert same(provenance['expected_mkl_cbwr_branch'], expected_branch)
           gate_values = {'MKL_Get_Max_Threads': '1', 'MKL_Domain_Get_Max_Threads:BLAS': '1',
                          'MKL_Domain_Get_Max_Threads:LAPACK': '1', 'MKL_CBWR_Get:BRANCH': str(expected_branch),
                          'MKL_CBWR_Get:ALL': str(expected_branch)}
@@ -258,13 +286,16 @@ jobs:
           # Backend ownership is a record, not a gate (lead and D3, 29 Nov), but it must be the
           # record the raw rows imply: hash_loaded.py's own verdict, reason and summary bytes.
           assert exact('backend_ownership.txt') == expected_ownership
+          # The in-job gates (effective_gate.py: the same hash_loaded.py functions) wrote their
+          # match lines, so the before phase qualified ahead of the first original call.
+          assert exact('precall_gate.txt') == 'PRECALL_EFFECTIVE_PROFILE_MATCH\n'
+          assert exact('postcall_gate.txt') == 'POSTCALL_EFFECTIVE_PROFILE_MATCH\n'
+          assert (output / 'public_fixtures.sha256').read_bytes() == (root / 'public_fixtures.sha256').read_bytes()
           provider, provider_digest, libraries = evidence['provider'], evidence['digest'], evidence['libraries']
           hashes = {path: digest for digest, path in (line.split('\t') for line in listing[:-1].split('\n'))}
           before_owners, after_owners = evidence['before']['owners'], evidence['after']['owners']
           backend = hl.BACKEND
-          owners_text = exact('backend_owners.tsv')
-          assert owners_text.endswith('\n')
-          owner_lines = owners_text[:-1].split('\n')
+          owner_lines = lf_lines('backend_owners.tsv')
           assert owner_lines[:16] == [f'resolves\t{phase}\t{scope}\t{name}\t{owners[scope, name][0]}\t{owners[scope, name][1]}'
                                       for phase, owners in (('before', before_owners), ('after', after_owners))
                                       for scope in ('provider', 'global') for name in backend]
@@ -285,12 +316,13 @@ jobs:
                   assert row[5] == hashes[path], path
               if path == provider:
                   assert tuple(map(int, row[2:5])) == libraries[provider] and row[5] == provider_digest
-          cpu = (output / 'original_cpu.txt').read_bytes().decode('utf-8').split('\n')
+          cpu = lf_lines('original_cpu.txt')
           for boundary in ('Workflow pre-action', 'MATLAB initial', 'MATLAB current'):
               for key, value in (('MKL_NUM_THREADS', '1'), ('OMP_NUM_THREADS', '1'), ('MKL_CBWR', expected_cbwr)):
                   matches = [line for line in cpu if line.startswith(f'{boundary} {key}=')]
                   if (boundary, key) == ('MATLAB current', 'MKL_NUM_THREADS'):
-                      assert len(matches) == 1
+                      # Record-only (not required to be 1), bound to provenance.
+                      assert matches == [f'{boundary} {key}={provenance["mkl_num_threads"]}']
                   else:
                       assert matches == [f'{boundary} {key}={value}']
           assert [line for line in cpu if line.startswith('MATLAB entry maxNumCompThreads=')] == ['MATLAB entry maxNumCompThreads=1']
@@ -299,16 +331,16 @@ jobs:
               assert [line for line in cpu if line.startswith(prefix)] == [prefix + str(value)]
           prefix = 'MATLAB entry argv -batch command='
           assert [line for line in cpu if line.startswith(prefix)] == [prefix + 'MATCH']
-          assert provenance['source_yale_cpm'] == 'b903f83b476b745417b1f062f6777f5ffe118f1a'
-          assert provenance['source_yale_ohbm'] == '708999b8bb27ae69722775c323da9f14ef6732c7'
+          assert same(provenance['source_yale_cpm'], 'b903f83b476b745417b1f062f6777f5ffe118f1a')
+          assert same(provenance['source_yale_ohbm'], '708999b8bb27ae69722775c323da9f14ef6732c7')
           scenarios = ['baseline','clean','severe_outlier','rescaled','reversed','47_subjects']
           profiles = ['main','ohbm','partial-pearson','partial-spearman','ridge-compat','pca']
           expected = {'predictions','pearson_r'}
           words = 0
           for scenario in scenarios:
               for profile in profiles:
-                  record = json.loads((output / f'original-{scenario}-{profile}.json').read_bytes())
-                  assert (record['scenario'],record['profile']) == (scenario,profile)
+                  record = strict_json(f'original-{scenario}-{profile}.json')
+                  assert same(record['scenario'], scenario) and same(record['profile'], profile)
                   primary = output / f'original-{scenario}-{profile}.json'
                   repeat = output / f'repeat-{scenario}-{profile}.json'
                   assert primary.read_bytes() == repeat.read_bytes()
@@ -316,7 +348,7 @@ jobs:
                   assert rng['expected_after'] == rng['actual_after']
                   assert sorted(rng['fold_visit_order']) == list(range(1,record['subjects']+1))
                   assert 'Elapsed time is ' not in record['warnings']['transcript']
-                  assert record['subjects'] == (47 if scenario == '47_subjects' else 48)
+                  assert same(record['subjects'], 47 if scenario == '47_subjects' else 48)
                   fields = record['fields']
                   required = expected | ({'alpha','lambda'} if profile in {'ridge-compat','pca'} else set())
                   if profile == 'pca':
@@ -330,10 +362,10 @@ jobs:
                       shape = record['shapes'][name]
                       n = record['subjects']
                       expected_shape = [n,2] if name=='pca_loadings' else ([1,n] if name in {'predictions','observed_fold_components'} else [1,1])
-                      assert shape == expected_shape
+                      assert same(shape, expected_shape)
                       assert len(value)==shape[0]*shape[1]
                       count += len(value)
-                  assert count==record['word_count']
+                  assert same(record['word_count'], count)
                   words += count
           assert len(list(output.glob('original-*.json')))==36
           assert len(list(output.glob('repeat-*.json')))==36
@@ -343,7 +375,8 @@ jobs:
           cd "$d/out"
           sha256sum original-*.json repeat-*.json provenance.json original_cpu.txt public_fixtures.sha256 \
             argv_census.tsv mkl_before.tsv mkl_after.tsv provider_qualification.txt provider_qualification_error.txt effective_profile.txt \
-            backend_ownership.txt backend_owners.tsv loaded_library_hashes.tsv loaded_library_hash_scope.txt > original_sha256_manifest.txt
+            backend_ownership.txt backend_owners.tsv loaded_library_hashes.tsv loaded_library_hash_scope.txt \
+            precall_gate.txt postcall_gate.txt > original_sha256_manifest.txt
           sha256sum -c original_sha256_manifest.txt
       - name: Preserve genuine originals and diagnostics from rejected environments
         if: always()
