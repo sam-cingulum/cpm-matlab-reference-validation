@@ -14,10 +14,24 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         arm: [uninstrumented, query-only, verbose-only]
-        # A hosted runner's CPU cannot be chosen: three replicas per arm and OS, each refusing an
-        # unapproved CPU before MATLAB. score_replicas.py scores the lowest-numbered approved
-        # replica per (os, arm) by its preregistered rule; none is ever rerun.
-        replica: [1, 2, 3]
+        # A hosted runner's CPU cannot be chosen: each job refuses an unapproved CPU before MATLAB.
+        # Sam's ruling 29 Nov: 9 uninstrumented replicas per OS, 3 per instrumented arm (30 jobs), so
+        # that a same-CPU baseline very likely exists. score_replicas.py scores the lowest-numbered
+        # approved replica per (os, arm) by its preregistered rule; none is ever rerun.
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        exclude:
+          - {arm: query-only, replica: 4}
+          - {arm: query-only, replica: 5}
+          - {arm: query-only, replica: 6}
+          - {arm: query-only, replica: 7}
+          - {arm: query-only, replica: 8}
+          - {arm: query-only, replica: 9}
+          - {arm: verbose-only, replica: 4}
+          - {arm: verbose-only, replica: 5}
+          - {arm: verbose-only, replica: 6}
+          - {arm: verbose-only, replica: 7}
+          - {arm: verbose-only, replica: 8}
+          - {arm: verbose-only, replica: 9}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

@@ -1,7 +1,10 @@
 """Preregistered scoring of the replicated effective-MKL dispatch.
 
-One dispatch runs REPLICAS replicas of every arm on both Ubuntu releases. A
-GitHub-hosted runner's CPU cannot be chosen, and a job that lands on an
+One dispatch runs REPLICAS[arm] replicas of every arm on both Ubuntu releases: 9
+uninstrumented and 3 each of query-only and verbose-only (Sam's ruling 29 Nov: 9
+uninstrumented replicas per OS, 3 per instrumented arm; 30 jobs). The extra plain
+replicas exist so that a same-CPU baseline is very likely to exist for the instrument
+arms. A GitHub-hosted runner's CPU cannot be chosen, and a job that lands on an
 unapproved CPU model refuses before MATLAB. Written before the dispatch:
 
   1. A job is identified by its own identity.txt (os, arm, replica), never by a
@@ -9,7 +12,7 @@ unapproved CPU model refuses before MATLAB. Written before the dispatch:
   2. A job is approved when its CPU model is exactly an approved one (AMD EPYC
      7763 or 9V45). Approval is read from identity.txt alone, never from how the
      job ended.
-  3. For each (os, arm) the replicas are read in order 1, 2, 3 and the scored job
+  3. For each (os, arm) the replicas are read in order 1, 2, 3 (up to 9 for uninstrumented) and the scored job
      is the lowest-numbered approved replica. Whatever happened to it is its
      result: a failed scored job is NOT replaced by a later replica, and nothing
      is ever rerun. An ABSENT job directory is not a skipped replica: if a
@@ -19,15 +22,15 @@ unapproved CPU model refuses before MATLAB. Written before the dispatch:
      replica is present and none is approved the arm has no scored job
      (NO_APPROVED_CPU_JOB).
   4. An instrumented arm's side effect is judged against the lowest-numbered
-     uninstrumented replica that has the same approved CPU model as that arm's
-     scored job (so the baseline is on the same machine type), read in order with
-     the same absence rule (INCONCLUSIVE_LOWER_REPLICA_ABSENT). If there is none,
+     uninstrumented replica (of 1..9) that has the same approved CPU model as that
+     arm's scored job (so the baseline is on the same machine type), read in order
+     1..9 with the same absence rule (INCONCLUSIVE_LOWER_REPLICA_ABSENT). If there is none,
      the comparison is NO_SAME_CPU_BASELINE, recorded, and no side-effect verdict
      is made. The arm's own receipt is unaffected.
   5. Every other replica is listed with its CPU model and outcome, scored or not.
   6. The hypothesis records (H1 to H3) of an OS are those of its scored jobs,
      restated, never judged.
-  7. dispatch_complete is true only when all 2 x 3 x 3 = 18 job directories are
+  7. dispatch_complete is true only when all 2 x (9 + 3 + 3) = 30 job directories are
      present. overall_verdict is PASS only when dispatch_complete is true, all six
      scored arm gates are the passing ones (QUERY_GATE_MATCH, VERBOSE_BACKUP_COMPLETE,
      REPEAT_EXACT) and side_effects_all_clear is true (every instrument side-effect
@@ -50,12 +53,13 @@ import arm_receipt
 import compare_arms
 from arm_receipt import ARMS, receipt, require
 
-REPLICAS = 3
-RULE = ("per (os, arm): replicas are read in order 1, 2, 3; the lowest-numbered replica whose identity.txt CPU model "
+REPLICAS = {"uninstrumented": 9, "query-only": 3, "verbose-only": 3}   # per OS
+JOBS = len(compare_arms.OSES) * sum(REPLICAS.values())   # 30
+RULE = ("per (os, arm): replicas are read in order (9 uninstrumented, 3 per instrumented arm per OS); the lowest-numbered replica whose identity.txt CPU model "
         "is approved is scored, whatever its outcome; an absent lower-numbered replica makes the arm "
         "INCONCLUSIVE_LOWER_REPLICA_ABSENT and nothing higher is scored; instrument side effects are judged "
-        "against the lowest-numbered uninstrumented replica on the same CPU model (same absence rule); "
-        "all other replicas are recorded; overall_verdict is PASS only when all 18 jobs are present, every "
+        "against the lowest-numbered uninstrumented replica (of 1..9) on the same CPU model (same absence rule); "
+        "all other replicas are recorded; overall_verdict is PASS only when all 30 jobs are present, every "
         "arm gate is a passing one and every side-effect verdict is NO_OBSERVED_WORD_EFFECT")
 NO_APPROVED = "NO_APPROVED_CPU_JOB"
 ABSENT = "INCONCLUSIVE_LOWER_REPLICA_ABSENT"
@@ -73,7 +77,7 @@ def load_jobs(jobs_dir):
         fields = compare_arms.identity_fields(directory)
         key = (fields["os"], fields["arm"], int(fields["replica"]))
         require(key not in jobs, f"two job directories claim {key}")
-        require(1 <= key[2] <= REPLICAS, f"replica outside 1..{REPLICAS}: {key}")
+        require(1 <= key[2] <= REPLICAS[key[1]], f"replica outside 1..{REPLICAS[key[1]]}: {key}")
         jobs[key] = (directory, fields)
     require(bool(jobs), "no job directories")
     first = next(iter(jobs.values()))[1]
@@ -85,7 +89,7 @@ def load_jobs(jobs_dir):
 def scored_replica(jobs, os_name, arm):
     """Rule 3, from identity.txt alone: (replica, None) for the lowest-numbered approved replica, or
     (None, reason). An absent replica stops the scan: nothing higher is ever scored past a gap."""
-    for number in range(1, REPLICAS + 1):
+    for number in range(1, REPLICAS[arm] + 1):
         job = jobs.get((os_name, arm, number))
         if job is None:
             return None, ABSENT
@@ -97,7 +101,7 @@ def scored_replica(jobs, os_name, arm):
 def baseline_replica(jobs, os_name, model):
     """Rule 4: (replica, None) for the lowest-numbered approved uninstrumented replica on this CPU model,
     or (None, reason) where reason is ABSENT (a lower replica is missing) or None (there is none)."""
-    for number in range(1, REPLICAS + 1):
+    for number in range(1, REPLICAS[ARMS[0]] + 1):
         job = jobs.get((os_name, ARMS[0], number))
         if job is None:
             return None, ABSENT
@@ -155,7 +159,7 @@ def arm_gate(arm, result):
 def score(jobs_dir, validator=None):
     jobs = load_jobs(jobs_dir)
     first = next(iter(jobs.values()))[1]
-    result = {"classification": "DIAGNOSTIC_ONLY", "replicas": REPLICAS,
+    result = {"classification": "DIAGNOSTIC_ONLY", "replicas": dict(REPLICAS),
               "dispatch": {k: first[k] for k in SAME_DISPATCH}, "rule": RULE,
               "os": {}, "replica_table": []}
     for os_name in OSES:
@@ -192,7 +196,7 @@ def score(jobs_dir, validator=None):
                                 "words_equal": {k: [row[arm], row["words"]] for k, row in rows.items()}}
         result["os"][os_name] = {"arms": reports, "side_effects": comparisons}
         for arm in ARMS:
-            for number in range(1, REPLICAS + 1):
+            for number in range(1, REPLICAS[arm] + 1):
                 job = jobs.get((os_name, arm, number))
                 row = {"os": os_name, "arm": arm, "replica": number,
                        "present": job is not None}
@@ -202,7 +206,7 @@ def score(jobs_dir, validator=None):
                                 "scored": scored.get(arm, (None,))[0] == number,
                                 "matlab_ran": (directory/"entry.txt").is_file()})
                 result["replica_table"].append(row)
-    result["dispatch_complete"] = all((o, a, n) in jobs for o in OSES for a in ARMS for n in range(1, REPLICAS + 1))
+    result["dispatch_complete"] = all((o, a, n) in jobs for o in OSES for a in ARMS for n in range(1, REPLICAS[a] + 1))
     result["side_effects_all_clear"] = all(c["verdict"] == "NO_OBSERVED_WORD_EFFECT"
                                            for o in OSES for c in result["os"][o]["side_effects"].values())
     result["overall_verdict"] = ("PASS" if result["dispatch_complete"] and result["side_effects_all_clear"]

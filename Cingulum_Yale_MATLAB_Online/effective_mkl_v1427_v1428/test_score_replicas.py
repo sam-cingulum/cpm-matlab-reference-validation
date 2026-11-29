@@ -26,7 +26,7 @@ def identity_text(os_name, arm, replica, model, run="46300000000", head="a" * 40
 class ScoringTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Scoring reads 18 jobs per call; shrink the kernel word counts (the dicts are shared
+        # Scoring reads 30 jobs per call; shrink the kernel word counts (the dicts are shared
         # with arm_receipt and compare_arms) so the synthetic trees stay small.
         cls.saved = (dict(a.INPUTS), dict(a.OUTPUTS))
         a.INPUTS.update({k: 64 for k in a.INPUTS})
@@ -43,7 +43,7 @@ class ScoringTest(unittest.TestCase):
         fixture = tar.ReceiptTest("test_arms").fixture
         for os_name in sr.OSES:
             for arm in a.ARMS:
-                for replica in range(1, sr.REPLICAS + 1):
+                for replica in range(1, sr.REPLICAS[arm] + 1):
                     model = models.get((os_name, arm, replica), C7763)
                     directory = root/f"{os_name}-{arm}-r{replica}"
                     directory.mkdir()
@@ -75,7 +75,8 @@ class ScoringTest(unittest.TestCase):
                              {"query-only": "NO_OBSERVED_WORD_EFFECT", "verbose-only": "NO_OBSERVED_WORD_EFFECT"})
             self.assertEqual(result["os"][os_name]["side_effects"]["query-only"]["baseline_replica"], 1)
         table = result["replica_table"]
-        self.assertEqual(len(table), 2 * 3 * sr.REPLICAS)
+        self.assertEqual(len(table), 2 * (9 + 3 + 3))
+        self.assertEqual(sr.JOBS, 30)
         self.assertEqual(sum(r["scored"] for r in table), 2 * 3)
         self.assertTrue(all(r["approved"] and r["matlab_ran"] for r in table))
         self.assertEqual(result["classification"], "DIAGNOSTIC_ONLY")
@@ -129,7 +130,7 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(effects["query-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
         # No uninstrumented replica on the instrument's model at all.
         models = {("ubuntu-22.04", "query-only", 1): C9V45}
-        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in (1, 2, 3)})
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in range(1, 10)})
         effects = self.score(models)["os"]["ubuntu-22.04"]["side_effects"]
         self.assertEqual(effects["query-only"], {"verdict": "NO_SAME_CPU_BASELINE", "cpu_model": C9V45})
         self.assertEqual(effects["verbose-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
@@ -207,6 +208,55 @@ class ScoringTest(unittest.TestCase):
             effects = sr.score(root, VALIDATOR)["os"]["ubuntu-22.04"]["side_effects"]
             self.assertEqual(effects["query-only"]["baseline_replica"], 1)
 
+    def test_baseline_is_found_among_nine_uninstrumented_replicas(self):
+        # Only uninstrumented replica 9 shares the instrument's CPU model: it is the baseline.
+        models = {("ubuntu-22.04", "query-only", 1): C9V45}
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in range(1, 9)})
+        models[("ubuntu-22.04", "uninstrumented", 9)] = C9V45
+        result = self.score(models)
+        effects = result["os"]["ubuntu-22.04"]["side_effects"]
+        self.assertEqual((effects["query-only"]["verdict"], effects["query-only"]["baseline_replica"]),
+                         ("NO_OBSERVED_WORD_EFFECT", 9))
+        self.assertEqual(result["overall_verdict"], "PASS")
+        # With the lowest matching replica earlier, that one is used, not the last.
+        models[("ubuntu-22.04", "uninstrumented", 5)] = C9V45
+        self.assertEqual(self.score(models)["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["baseline_replica"], 5)
+        # No matching replica among all nine is NO_SAME_CPU_BASELINE and NOT_PASS.
+        models = {("ubuntu-22.04", "query-only", 1): C9V45}
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in range(1, 10)})
+        result = self.score(models)
+        self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NO_SAME_CPU_BASELINE")
+        self.assertEqual(result["overall_verdict"], "NOT_PASS")
+
+    def test_a_gap_before_the_matching_baseline_replica_is_inconclusive(self):
+        models = {("ubuntu-22.04", "query-only", 1): C9V45, ("ubuntu-22.04", "uninstrumented", 9): C9V45}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), models)
+            self.drop(root, "ubuntu-22.04", "uninstrumented", 5)
+            result = sr.score(root, VALIDATOR)
+            self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"],
+                             {"verdict": sr.ABSENT, "cpu_model": C9V45})
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+        # A gap after the baseline replica does not matter for the comparison (but the dispatch is incomplete).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {("ubuntu-22.04", "query-only", 1): C7763})
+            self.drop(root, "ubuntu-22.04", "uninstrumented", 9)
+            result = sr.score(root, VALIDATOR)
+            self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["baseline_replica"], 1)
+            self.assertFalse(result["dispatch_complete"])
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+
+    def test_dispatch_complete_needs_all_thirty_jobs(self):
+        self.assertTrue(self.score({})["dispatch_complete"])
+        for os_name, arm, replica in (("ubuntu-24.04", "uninstrumented", 9), ("ubuntu-22.04", "query-only", 3),
+                                      ("ubuntu-24.04", "verbose-only", 3)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self.tree(pathlib.Path(tmp), {})
+                self.drop(root, os_name, arm, replica)
+                result = sr.score(root, VALIDATOR)
+                self.assertFalse(result["dispatch_complete"], (os_name, arm, replica))
+                self.assertEqual(result["overall_verdict"], "NOT_PASS")
+
     def test_overall_verdict_passes_only_when_everything_passes(self):
         a_arms = a.ARMS
         result = self.score({})
@@ -236,7 +286,7 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual(result["overall_verdict"], "NOT_PASS")
         # An unmeasured side effect (no uninstrumented replica on the instrument's CPU model) is not a pass either.
         models = {("ubuntu-22.04", "query-only", 1): C9V45}
-        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in (1, 2, 3)})
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in range(1, 10)})
         result = self.score(models)
         self.assertTrue(result["dispatch_complete"])
         self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NO_SAME_CPU_BASELINE")
@@ -261,6 +311,10 @@ class ScoringTest(unittest.TestCase):
             identity_text("ubuntu-22.04", "query-only", 4, C7763)))
         mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
             identity_text("ubuntu-22.04", "query-only", 0, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 9, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-uninstrumented-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "uninstrumented", 10, C7763)))
         mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
             identity_text("ubuntu-22.04", "query-only", 1, C7763 + " ")))
         mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
@@ -293,7 +347,7 @@ class ScoringTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 first = target.read_bytes()
                 parsed = json.loads(first)
-                self.assertEqual(parsed["replicas"], 3)
+                self.assertEqual(parsed["replicas"], {"uninstrumented": 9, "query-only": 3, "verbose-only": 3})
                 self.assertTrue(parsed["dispatch_complete"])
                 self.assertEqual(parsed["overall_verdict"], "NOT_PASS")
                 self.assertEqual(self.scored(parsed, "ubuntu-22.04"), {arm: 1 for arm in a.ARMS})

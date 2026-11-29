@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 import preflight_check as pc
 import test_probe_abi as tpa
 from test_hash_loaded import stage_validator
@@ -289,6 +291,20 @@ __attribute__((constructor)) static void only_the_recorded_variables(void){
 
 class WorkflowTest(unittest.TestCase):
     text = (REPO / ".github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml").read_text()
+
+    def test_matrix_is_the_ruled_job_set_and_matches_the_scorer(self):
+        """Sam's ruling 29 Nov: 9 uninstrumented replicas per OS, 3 per instrumented arm (30 jobs)."""
+        import itertools
+        import score_replicas as sr
+        matrix = yaml.safe_load(self.text)["jobs"]["startup-only"]["strategy"]["matrix"]
+        keys = [k for k in matrix if k != "exclude"]
+        self.assertEqual(sorted(keys), ["arm", "os", "replica"])
+        jobs = [dict(zip(keys, values)) for values in itertools.product(*(matrix[k] for k in keys))]
+        jobs = [j for j in jobs if not any(all(j[k] == v for k, v in ex.items()) for ex in matrix["exclude"])]
+        self.assertEqual(len(jobs), sr.JOBS)
+        self.assertEqual({(j["os"], j["arm"], j["replica"]) for j in jobs},
+                         {(o, a, n) for o in sr.OSES for a in sr.ARMS for n in range(1, sr.REPLICAS[a] + 1)})
+        self.assertEqual(len(jobs), 30)
 
     def test_preflight_step_precedes_every_matlab_step_in_query_jobs(self):
         steps = re.split(r"\n      - ", self.text)
