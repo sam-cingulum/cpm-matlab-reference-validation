@@ -212,7 +212,7 @@ class ReceiptTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             job = self.fixture(root, "query-only")
             for f, text in files.items():
-                (root/f).write_text(text)
+                (root/f).write_bytes(text if isinstance(text, bytes) else text.encode())
             for f in absent:
                 (root/f).unlink()
             return a.receipt(root, "query-only", job)
@@ -307,6 +307,64 @@ class ReceiptTest(unittest.TestCase):
                 self.assertTrue(r["effective_profile"].startswith("EFFECTIVE_PROFILE_MISMATCH"), name)
                 self.assertTrue(r["backend_ownership"].startswith("BACKEND_UNPROVEN"), name)
                 self.assertIn(reason, r["provider_reason"], name)
+
+    def test_summary_bytes_exact(self):
+        # D3 29 Nov: read_text folded CRLF/CR into LF, so CRLF summaries passed.
+        # Every summary file must be the exact bytes: LF/CRLF/CR and bad UTF-8 refused.
+        unq = {"provider_qualification.txt": "UNQUALIFIED_PROVIDER_EVIDENCE\n",
+               "provider_qualification_error.txt": "PostRunError: ValueError: library changed during post-run hash\n",
+               "effective_profile.txt": "EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified\n",
+               "backend_ownership.txt": "BACKEND_UNPROVEN: provider evidence unqualified\n",
+               "loaded_library_hashes.tsv": ""}
+        raw_rejected = dict(unq, **{"mkl_after.tsv": raw_phase(extra=[f"noload_unavailable\t{WRAPPER}"]),
+            "provider_qualification_error.txt": "ValueError: mkl_after.tsv: noload_unavailable: loaded library not searched\n"})
+        qualified = {f: QUALIFIED_FILES[f] for f in a.PROVIDER_FILES[2:]}
+        bases = {"qualified": qualified, "post-run unqualified": unq, "raw unqualified": raw_rejected}
+        summaries = a.PROVIDER_FILES[2:]
+        self.assertEqual(len(summaries), 6)
+        for base_name, base in bases.items():
+            r = self.receipt_with(base)
+            self.assertEqual(r["status"], "EXACT_REPEAT_DIAGNOSTIC", (base_name, r.get("error")))
+            for f in summaries:
+                text = base.get(f, QUALIFIED_FILES[f])
+                variants = {"CRLF": text.replace("\n", "\r\n"), "CR": text.replace("\n", "\r"),
+                            "extra LF": text + "\n", "extra CRLF": text + "\r\n", "extra CR": text + "\r",
+                            "CR before LF": text[:-1] + "\r\n" if text else "\r\n",
+                            "no final LF": text[:-1] if text else "\n\n",
+                            "bad UTF-8": text.encode() + b"\xff"}
+                for kind, changed in variants.items():
+                    if changed == text:
+                        continue
+                    with self.subTest(base=base_name, file=f, kind=kind):
+                        self.assertInvalid(self.receipt_with(dict(base, **{f: changed})), (base_name, f, kind))
+
+    def test_line_streams_exact(self):
+        # entry.txt and the maps snapshots are MATLAB fprintf('%s\\n') output: exact
+        # LF lines, no CR, and no other separator splitlines() would honour.
+        for arm in a.ARMS:
+            for f in ("entry.txt", "maps-entry.txt", "maps-exit.txt"):
+                for kind, edit in {"CRLF": lambda d: d.replace(b"\n", b"\r\n"),
+                                   "CR": lambda d: d.replace(b"\n", b"\r"),
+                                   "CR before final LF": lambda d: d[:-1] + b"\r\n",
+                                   "no final LF": lambda d: d[:-1],
+                                   "VT separator": lambda d: d.replace(b"\n", b"\x0b", d.count(b"\n") - 1),
+                                   "bad UTF-8": lambda d: d + b"\xff\n"}.items():
+                    if kind == "VT separator" and f != "entry.txt":
+                        continue  # one-line maps; a VT in a maps path is kept, see below
+                    with self.subTest(arm=arm, file=f, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                        root = pathlib.Path(tmp)
+                        job = self.fixture(root, arm)
+                        self.assertEqual(a.receipt(root, arm, job)["status"], "EXACT_REPEAT_DIAGNOSTIC")
+                        data = (root/f).read_bytes()
+                        changed = edit(data)
+                        self.assertNotEqual(changed, data)
+                        (root/f).write_bytes(changed)
+                        r = a.receipt(root, arm, job)
+                        self.assertEqual(r["status"], "INCOMPLETE_OR_INVALID", (arm, f, kind, r.get("error")))
+        self.assertEqual(a.exact_lines(b"a\x0bb\xc2\x85c\xe2\x80\xa8d\n\ne\n", "x"), ["a\x0bb\x85c\u2028d", "", "e"])
+        for bad in (b"", b"a", b"a\r\n", b"a\rb\n", b"\xff\n"):
+            with self.assertRaises(ValueError):
+                a.exact_lines(bad, "x")
 
     def test_exact_mismatch_reasons(self):
         reason = "EFFECTIVE_PROFILE_MISMATCH: after MKL_CBWR_Get:ALL=65539 expected 3\n"

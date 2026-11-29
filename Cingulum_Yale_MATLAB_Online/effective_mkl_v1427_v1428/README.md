@@ -103,6 +103,12 @@ mapped provider and all fail-closed in hash_loaded.py:
   phases may sit behind an UNQUALIFIED summary only with a PostRunError.
   Anything else, a summary claiming more than the raw phases or a
   different reason, makes the receipt INCOMPLETE_OR_INVALID.
+  Summaries are compared as their exact bytes (strict UTF-8, no newline
+  translation), so a CRLF, a lone CR or a missing final LF is refused. The
+  receipt's provider, profile and backend fields come from those validated
+  values; no summary file is read twice. entry.txt and the maps snapshots
+  are MATLAB fprintf('%s\n') output: each must be strict UTF-8 LF lines with
+  no CR, and only LF separates lines.
   test_hash_loaded.py checks, on all of its CLI cases, that the receipt
   reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
   of those cases through a full receipt in both phases.
