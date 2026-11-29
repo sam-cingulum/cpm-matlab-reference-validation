@@ -229,10 +229,11 @@ jobs:
           gate_values = {'MKL_Get_Max_Threads': '1', 'MKL_Domain_Get_Max_Threads:BLAS': '1',
                          'MKL_Domain_Get_Max_Threads:LAPACK': '1', 'MKL_CBWR_Get:BRANCH': str(expected_branch),
                          'MKL_CBWR_Get:ALL': str(expected_branch)}
-          providers = set()
+          providers, phase_owners, phase_libraries, phase_digests = set(), {}, {}, {}
           for phase in ('mkl_before.tsv', 'mkl_after.tsv'):
               rows = [line.split('\t') for line in (output / phase).read_text().splitlines()]
-              assert not any(row[0] == 'query_unavailable' for row in rows)
+              # Every probe failure marker is fatal (hash_loaded.py skips noload_unavailable).
+              assert not any(row[0] in ('query_unavailable', 'digest_unavailable', 'noload_unavailable') for row in rows)
               assert [row for row in rows if row[0] == 'provider_precheck'] == [['provider_precheck', 'same_mapped_provider']]
               assert [row for row in rows if row[0] == 'provider_postcheck'] == [['provider_postcheck', 'same_mapped_provider']]
               kinds = [row[0] for row in rows]
@@ -242,7 +243,6 @@ jobs:
               for name, value in gate_values.items():
                   assert [row[2] for _, row in queries if row[1] == name] == [value], (phase, name)
               providers |= {row[3] for _, row in queries}
-              assert not any(row[0] in ('digest_unavailable', 'noload_unavailable') for row in rows)
               assert sorted(row[1] for row in rows if row[0] == 'header') == ['mkl_service.h', 'mkl_types.h']
               assert len([row for row in rows if row[0] == 'constant']) == 4
               symbols = [(i, row) for i, row in enumerate(rows) if row[0] == 'symbol']
@@ -253,15 +253,73 @@ jobs:
               assert digests[0][2] == queries[0][1][3] and re.fullmatch('[0-9a-f]{64}', digests[0][3])
               backends = [(i, row) for i, row in enumerate(rows) if row[0] == 'backend']
               assert len(backends) == 8 and all(len(row) == 5 and i > post for i, row in backends)
+              phase_owners[phase] = {(row[1], row[2]): (row[3], row[4]) for _, row in backends}
+              assert len(phase_owners[phase]) == 8
+              libraries = {}
+              for row in rows:
+                  if row[0] == 'library':
+                      assert len(row) == 5 and all(re.fullmatch('[0-9]+', v) for v in row[2:])
+                      assert libraries.setdefault(row[1], tuple(map(int, row[2:]))) == tuple(map(int, row[2:]))
+              phase_libraries[phase] = libraries
+              phase_digests[phase] = digests[0][3]
           assert len(providers) == 1
-          # Backend ownership: hashed, strictly formatted record, not a gate (lead and D3, 29 Nov).
-          ownership = (output / 'backend_ownership.txt').read_text()
-          assert re.fullmatch(r'(BACKEND_PROVIDER_OWNS_ALL|BACKEND_UNPROVEN: [^|\n]+) \| provider dgemm_=[^\n]+\n', ownership)
+          provider = providers.pop()
+          before_libs, after_libs = phase_libraries['mkl_before.tsv'], phase_libraries['mkl_after.tsv']
+          assert all(before_libs[path] == after_libs[path] for path in before_libs.keys() & after_libs.keys())
+          libraries = {**before_libs, **after_libs}
+          assert phase_digests['mkl_before.tsv'] == phase_digests['mkl_after.tsv']
+          provider_digest = phase_digests['mkl_before.tsv']
+          hashes = {}
+          for line in (output / 'loaded_library_hashes.tsv').read_text().splitlines():
+              digest, path = line.split('\t')
+              assert re.fullmatch('[0-9a-f]{64}', digest) and path not in hashes
+              hashes[path] = digest
+          assert list(hashes) == sorted(libraries, key=lambda path: path.split('/'))
+          assert hashes[provider] == provider_digest
+          # Backend ownership is a record, not a gate (lead and D3, 29 Nov), but it must be the
+          # record the raw rows imply: recompute hash_loaded.py's verdict, reason and summary.
+          backend = ('dgemm_', 'ddot_', 'dgeqrf_', 'dpotrf_')
+          def backend_problems(phase, owners):
+              problems = []
+              for name in backend:
+                  owner, perms = owners['provider', name]
+                  if owner != provider or not re.fullmatch('r-x[ps]', perms):
+                      problems.append(f'{phase} {name} owned by {owner} ({perms})')
+                  owner, perms = owners['global', name]
+                  if not ((owner, perms) == ('unresolved', '-') or (owner == provider and re.fullmatch('r-x[ps]', perms))):
+                      problems.append(f'{phase} global {name} owned by {owner} ({perms})')
+              return problems
+          before_owners, after_owners = phase_owners['mkl_before.tsv'], phase_owners['mkl_after.tsv']
+          problems = backend_problems('before', before_owners) + backend_problems('after', after_owners)
+          if before_owners != after_owners:
+              problems.append('backend owners changed across phases')
+          summary = '; '.join(f'{scope} {name}={after_owners[scope, name][0]}' for scope in ('provider', 'global') for name in backend)
+          expected_ownership = ('BACKEND_PROVIDER_OWNS_ALL' if not problems
+                                else 'BACKEND_UNPROVEN: ' + '; '.join(problems)) + ' | ' + summary + '\n'
+          assert (output / 'backend_ownership.txt').read_text() == expected_ownership
           owners_text = (output / 'backend_owners.tsv').read_text()
           assert owners_text.endswith('\n')
-          owner_rows = [line.split('\t') for line in owners_text[:-1].split('\n')]
-          assert [row[0] for row in owner_rows[:16]] == ['resolves'] * 16 and all(row[0] == 'owner' for row in owner_rows[16:])
-          assert all(len(row) == 6 for row in owner_rows[:16]) and all(len(row) in (3, 6) for row in owner_rows[16:])
+          owner_lines = owners_text[:-1].split('\n')
+          assert owner_lines[:16] == [f'resolves\t{phase}\t{scope}\t{name}\t{owners[scope, name][0]}\t{owners[scope, name][1]}'
+                                      for phase, owners in (('before', before_owners), ('after', after_owners))
+                                      for scope in ('provider', 'global') for name in backend]
+          owner_paths = sorted({owner for owners in (before_owners, after_owners) for owner, _ in owners.values() if owner.startswith('/')})
+          owner_rows = [line.split('\t') for line in owner_lines[16:]]
+          assert [row[1] if len(row) > 1 else None for row in owner_rows] == owner_paths
+          for row in owner_rows:
+              path = row[1]
+              if row == ['owner', path, 'unavailable']:
+                  # Allowed only where no qualified evidence for that path exists.
+                  assert path != provider and path not in libraries and path not in hashes, path
+                  continue
+              assert len(row) == 6 and row[0] == 'owner' and all(re.fullmatch('[1-9][0-9]*', v) for v in row[2:5])
+              assert re.fullmatch('[0-9a-f]{64}', row[5]) and row[5] != '0' * 64
+              if path in libraries:
+                  assert tuple(map(int, row[2:5])) == libraries[path], path
+              if path in hashes:
+                  assert row[5] == hashes[path], path
+              if path == provider:
+                  assert tuple(map(int, row[2:5])) == libraries[provider] and row[5] == provider_digest
           cpu = (output / 'original_cpu.txt').read_text().splitlines()
           for boundary in ('Workflow pre-action', 'MATLAB initial', 'MATLAB current'):
               for key, value in (('MKL_NUM_THREADS', '1'), ('OMP_NUM_THREADS', '1'), ('MKL_CBWR', expected_cbwr)):
