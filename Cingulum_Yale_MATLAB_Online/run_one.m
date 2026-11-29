@@ -22,7 +22,7 @@ if ~any(strcmp(scenario,valid))
     error('Unknown scenario: only the six pinned synthetic fixtures are accepted.');
 end
 root = fileparts(mfilename('fullpath'));
-inputDir = fullfile(root,'fixtures',scenario);
+inputDir = fullfile(root,'pack_fixtures',scenario);
 resultDir = fullfile(root,'results',scenario);
 if ~exist(resultDir,'dir'); mkdir(resultDir); end
 addpath(fullfile(root,'upstream','yale-cpm','matlab','func'));

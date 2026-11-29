@@ -29,10 +29,10 @@ jobs:
           assert m['ridge_family_reference_solver_policy']=='matlab_r2026b_candidate'
           for scenario,info in m['scenarios'].items():
               for name,digest in info['files_sha256'].items():
-                  p=root/'fixtures'/scenario/name
+                  p=root/'pack_fixtures'/scenario/name
                   assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==digest,(scenario,name)
               for profile in ('ridge-compat','pca'):
-                  candidate=json.loads((root/'fixtures'/scenario/('rust-'+profile+'.json')).read_text())
+                  candidate=json.loads((root/'pack_fixtures'/scenario/('rust-'+profile+'.json')).read_text())
                   assert candidate['config']['stopping_policy']=='matlab_r2026b_candidate'
                   assert candidate['config']['reltol']==1e-4
                   assert len(candidate['predictions'])==info['subjects']
