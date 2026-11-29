@@ -1,4 +1,5 @@
 """wrapper_static.sh: a record-only, never-failing static look at MATLAB's wrapper libraries (mock roots)."""
+import hashlib
 import os
 import pathlib
 import shutil
@@ -32,9 +33,29 @@ def mock_root(tmp, blas=True, lapack=True):
     return root
 
 
-def run(root, out, env=None, args=None):
+GITHUB_FILES = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
+
+
+def run(root, out, env=None, args=None, cwd=None):
+    # A script that hangs fails the suite instead of stalling it.
     return subprocess.run(["bash", str(SCRIPT), *(args if args is not None else [str(root), str(out)])],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True, env=env, cwd=cwd, timeout=120)
+
+
+def snapshot(tree, skip=()):
+    """Every entry under tree: mode, size, mtime_ns, ctime_ns (any chmod or touch) and the sha256 of each file (links by target)."""
+    rows = {}
+    for path in sorted([tree, *tree.rglob("*")]):
+        if path in skip:
+            continue
+        info = path.lstat()
+        digest = None
+        if path.is_symlink():
+            digest = os.readlink(path)
+        elif path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        rows[str(path.relative_to(tree))] = (info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns, digest)
+    return rows
 
 
 class WrapperStaticTest(unittest.TestCase):
@@ -42,8 +63,25 @@ class WrapperStaticTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, out = mock_root(tmp), pathlib.Path(tmp)/"out"
             out.mkdir()
-            result = run(root, out)
+            work = pathlib.Path(tmp)/"cwd"
+            work.mkdir()
+            github = {}
+            for name in GITHUB_FILES:
+                github[name] = pathlib.Path(tmp)/name.lower()
+                github[name].write_bytes(b"")
+            env = {**os.environ, **{name: str(path) for name, path in github.items()}}
+            before_root, before_cwd = snapshot(root), snapshot(work)
+            before_tmp = snapshot(pathlib.Path(tmp), skip={out, out/"wrapper-static.txt"})
+            result = run(root, out, env=env, cwd=work)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+            # Record only: the MATLAB tree is byte-, size- and mtime-identical, nothing was created in it,
+            # the Actions environment files (a later step's environment, PATH, outputs) stay empty, and
+            # nothing else appeared beside the one output file.
+            self.assertEqual(snapshot(root), before_root)
+            self.assertEqual(snapshot(work), before_cwd)
+            self.assertEqual(snapshot(pathlib.Path(tmp), skip={out, out/"wrapper-static.txt"}), before_tmp)
+            for name, path in github.items():
+                self.assertEqual(path.read_bytes(), b"", name)
             text = (out/"wrapper-static.txt").read_text()
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["wrapper-static.txt"])
             self.assertTrue(text.startswith("wrapper_static v1 (record only; no verdict reads this file)\n"))
