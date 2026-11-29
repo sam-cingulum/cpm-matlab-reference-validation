@@ -65,23 +65,28 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   ruled 4x4 A*B, A\b and chol; tier 64 repeats them at 64x64 in case MATLAB keeps
   tiny products to itself (an addition to the ruling). The words are saved
   (warm4-*.bin, warm64-*.bin) and compared across arms.
-- Replicas and scoring: one dispatch runs 9 uninstrumented replicas and 3 replicas of each
-  instrumented arm (query-only, verbose-only) on each OS, 30 jobs (Sam's ruling 29 Nov: 9
-  uninstrumented replicas per OS, 3 per instrumented arm; with only 3 plain replicas a same-CPU
-  baseline is missing by luck about half the time, and a missing baseline is NOT_PASS).
-  The workflow matrix is os x arm x replica 1..9 with the instrumented arms' replicas 4..9
-  excluded (a test expands it and compares it with score_replicas.REPLICAS). Jobs beyond the
-  matrix limit queue (max-parallel: 6, so 5 waves of about 10 minutes). Why: no earlier dispatch
-  installed MATLAB on more than 6 runners at once, a transient failure of a scored replica counts under
-  the no-rerun rule, and the full 30 would otherwise start up to 20 installs together. The 15-minute
-  job timeout applies per job once it runs, and a workflow run may last up to 35 days.
-  Each job refuses early on an unapproved CPU or a mkl.so that does not match the pin. score_replicas.py applies the preregistered rule written in its
-  docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
-  whatever its outcome, the others are recorded, nothing is rerun. The baseline for an instrument
-  arm is the lowest-numbered uninstrumented replica (of 1..9) on the same CPU model. An absent lower-numbered
-  replica makes that arm INCONCLUSIVE_LOWER_REPLICA_ABSENT (nothing higher is scored). The result
-  carries dispatch_complete (all 30 jobs), side_effects_all_clear and overall_verdict: PASS only
-  when all 30 jobs are present, every arm gate is a passing one and every side-effect verdict is
+- Replicas and scoring (second dispatch, after run 46266477832): one dispatch runs 15 uninstrumented
+  replicas and 12 replicas of each instrumented arm (query-only, verbose-only) on each OS, 78 jobs.
+  Run 46266477832 found only 15 of its 30 hosted runners on an approved CPU (EPYC 7763 11, 9V45 4; the
+  others 9V74 or Intel Xeon, refused before MATLAB), and a missing same-CPU baseline is NOT_PASS, so the
+  9/3/3 design of that run was more likely than not (57% at that mix) to be NOT_PASS from CPU luck alone,
+  whatever the code did. cpu_luck.py has the exact arithmetic (a closed form checked against brute force
+  through the real scoring functions by test_cpu_luck.py): 15/12/12 under the rule below is 0.49% at the mix
+  of that run, and 6.9% at a pessimistic 35% approved. The workflow matrix is os x arm x replica 1..15 with
+  the instrumented arms' replicas 13..15 excluded (a test expands it and compares it with
+  score_replicas.REPLICAS). Jobs beyond the matrix limit queue (max-parallel: 6; about half of the jobs
+  refuse within a minute). Why 6: no earlier dispatch installed MATLAB on more than 6 runners at once, and a
+  transient failure of a scored replica counts under the no-rerun rule. The 15-minute job timeout applies
+  per job once it runs, and a workflow run may last up to 35 days.
+  Each job refuses early on an unapproved CPU or a mkl.so that does not match the pin. score_replicas.py
+  applies the preregistered rule written in its docstring, a function of identity.txt alone and fixed
+  before the dispatch: the scored job of an (os, arm) is its lowest-numbered replica on the preferred CPU
+  (EPYC 7763; 9V45 only if the arm has no 7763 replica), whatever its outcome; the others are recorded,
+  nothing is rerun. The baseline for an instrument arm is the lowest-numbered uninstrumented replica (of
+  1..15) on the same CPU model, which for 7763 is the scored uninstrumented job itself. An absent replica met before
+  the preferred job is found makes that arm INCONCLUSIVE_LOWER_REPLICA_ABSENT (nothing is scored). The result
+  carries dispatch_complete (all 78 jobs), side_effects_all_clear and overall_verdict: PASS only
+  when all 78 jobs are present, every arm gate is a passing one and every side-effect verdict is
   NO_OBSERVED_WORD_EFFECT. Zero tolerance: WORD_EFFECT_OBSERVED, NO_SAME_CPU_BASELINE, a missing
   job or any INCONCLUSIVE gate is NOT_PASS.
 - No-MATLAB ABI preflight (lead's ruling of 29 Nov 2026; every query-only job, after setup-matlab,
@@ -100,6 +105,14 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   (PREFLIGHT_ABI_OK plus the sha256 of each file). preflight_check.py judges them with the gate's own
   structural validator; the arm receipt binds them and the provider must be the one MATLAB then used.
   Local limit: mock providers only (the real mkl.so exists only in the job).
+- Static wrapper record (30 Nov 2026, record only): every query-only job, after the preflight and before MATLAB
+  starts, runs wrapper_static.sh in its own process (continue-on-error, 5-minute timeout, always exits 0): it only
+  reads MATLAB's libmwblas.so and libmwlapack.so with readelf, objdump and sha256sum and writes wrapper-static.txt
+  (needed libraries, dynamic symbols, relocations, and the first instructions of dgemm_ and ddot_ in libmwblas.so,
+  dgeqrf_ and dpotrf_ in libmwlapack.so). No MATLAB, no library load, nothing in the measured process: the receipt, the
+  scorer and compare_arms never read it. It gives gate B the real layout of the wrappers before the reviewed
+  wrapper-target proof (CPM_BACKEND_RULE WRAPPER_TO_PROVIDER, which fails closed until that proof exists) is written; the
+  in-MATLAB wrapper_target add-on is not in this dispatch (see the PR for why).
 - Records (not verdicts): effective_records.txt holds the raw CBWR values of both
   phases and is bound byte for byte in the receipt. The receipt field
   hypothesis_records (RECORD_ONLY_NOT_A_VERDICT) restates, for H1 to H3, the
@@ -186,6 +199,29 @@ mapped provider and all fail-closed in hash_loaded.py:
   test_hash_loaded.py checks, on all of its CLI cases, that the receipt
   reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
   of those cases through a full receipt in both phases.
+
+Strict startup controls, audited against the rulings of 29 Nov 2026 (second dispatch repair):
+run 46266477832 (step (b), NOT_PASS) failed all six scored arm gates as STARTUP_CONTROLS_FAIL because
+arm_receipt.py still required MATLAB's own getenv('MKL_NUM_THREADS') to be 1 at every stage. Genuine
+MATLAB R2026b clears that variable (<empty> in all 90 snapshots of the 15 MATLAB jobs), and the ruling
+had replaced that getenv by the in-process MKL thread getters. The old test suite modelled MATLAB as
+leaving it at 1 and even asserted that <empty> fails, so nothing caught it. Now each control, once:
+
+| control | judged? | why |
+|---|---|---|
+| launch environment MKL_NUM_THREADS=1, OMP_NUM_THREADS=1, MKL_CBWR=COMPATIBLE, each exactly once (/proc/self/environ at every stage) | yes | ruling (i): the process was launched as specified |
+| MATLAB getenv MKL_NUM_THREADS | **recorded only** | MATLAB clears it; the in-process getters (EFFECTIVE_PROFILE_MATCH) carry it |
+| MATLAB getenv OMP_NUM_THREADS = 1 | yes | observed 90/90; MATLAB leaves it, so a change is an anomaly in the shared launch |
+| MATLAB getenv MKL_CBWR = COMPATIBLE | yes | observed 90/90, the job label; the effective mode is judged separately in-process |
+| maxNumCompThreads() = 1 at every stage | yes | observed 90/90; -singleCompThread consequence; MKL_VERBOSE NThr:1 stays the backup |
+| argv has one -singleCompThread and one -batch | yes | ruling (ii) |
+| MKL_VERBOSE: initial 1 only in the verbose arm, quiet arms empty or 0 | yes | arm definition |
+| everything else (markers, stages, warm-up order, maps, words, exact repeat) | yes | structure of the one diagnostic; unchanged |
+
+test_strict_startup_controls_audit kills each judged row in the first, a middle and the last stage, and
+test_genuine_matlab_entry_logs_match_the_strict_controls reads the real entry.txt of each arm from the run
+(real_run_46266477832/). test_replay_custody.py replays the 15 MATLAB jobs of that run, read-only, when
+CPM_REPLAY_EXTRACTED points at the custody; that run's verdict stays NOT_PASS and nothing is rescored.
 
 Earlier runs: their COMPATIBLE and DEFAULT labels (words unchanged, no frozen
 file edited) carry a written note in EARLIER_RUNS_NOTE.md: the effective mode in

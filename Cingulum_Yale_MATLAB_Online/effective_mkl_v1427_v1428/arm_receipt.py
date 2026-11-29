@@ -19,7 +19,15 @@ WARMUP_INPUTS = {f"warm{n}-{k}": c for n in WARMUP_TIERS
                  for k, c in (("a", n*n), ("b", n*n), ("rhs", n), ("spd", n*n))}
 WARMUP_OUTPUTS = {f"warm{n}-{k}": c for n in WARMUP_TIERS
                   for k, c in (("gemm", n*n), ("solve", n), ("chol", n*n))}
+# The launch environment of every job (/proc/self/environ, read by MATLAB at entry): exactly these
+# values, once each (owner ruling 29 Nov 2026 (i)). MKL_CBWR=COMPATIBLE is the job label; the effective
+# mode is read in-process (hash_loaded.py), not from this variable.
 CONTROLS = {"MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_CBWR": "COMPATIBLE"}
+# MATLAB's own getenv of these, later in the process, is recorded and never judged. Genuine MATLAB
+# R2026b clears MKL_NUM_THREADS from its environment (<empty> in all 90 snapshots of the 15 MATLAB jobs
+# of run 46266477832, which this check wrongly failed), and the ruling replaces that getenv by the
+# in-process MKL thread getters (EFFECTIVE_PROFILE_MATCH). Every other current value is still judged.
+CURRENT_RECORD_ONLY = frozenset({"MKL_NUM_THREADS"})
 VERSION = "26.2.0.3433840 (R2026b) Update 1"
 PROVIDER_FILES = ("mkl_before.tsv", "mkl_after.tsv", "provider_qualification.txt",
                   "provider_qualification_error.txt", "loaded_library_hashes.tsv",
@@ -304,7 +312,9 @@ def receipt(out, arm, job_log=None, validator=None):
                 current = one(f"MATLAB current {key}=")
                 observations[key] = {"initial": initial, "current": current}
                 if key in CONTROLS:
-                    strict &= initial == [CONTROLS[key]] and current == CONTROLS[key]
+                    strict &= initial == [CONTROLS[key]]
+                    if key not in CURRENT_RECORD_ONLY:
+                        strict &= current == CONTROLS[key]
                 else:
                     require(initial == (["1"] if arm == "verbose-only" else []),
                             f"{stage}: incorrect initial verbose control")

@@ -293,7 +293,7 @@ class WorkflowTest(unittest.TestCase):
     text = (REPO / ".github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml").read_text()
 
     def test_matrix_is_the_ruled_job_set_and_matches_the_scorer(self):
-        """Sam's ruling 29 Nov: 9 uninstrumented replicas per OS, 3 per instrumented arm (30 jobs)."""
+        """15 uninstrumented replicas per OS, 12 per instrumented arm (78 jobs), after run 46266477832."""
         import itertools
         import score_replicas as sr
         matrix = yaml.safe_load(self.text)["jobs"]["startup-only"]["strategy"]["matrix"]
@@ -307,7 +307,29 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(len(jobs), sr.JOBS)
         self.assertEqual({(j["os"], j["arm"], j["replica"]) for j in jobs},
                          {(o, a, n) for o in sr.OSES for a in sr.ARMS for n in range(1, sr.REPLICAS[a] + 1)})
-        self.assertEqual(len(jobs), 30)
+        self.assertEqual(len(jobs), 78)
+
+    def test_the_approved_cpu_grep_admits_only_7763_and_9v45(self):
+        """The workflow refuses an unapproved hosted CPU before MATLAB is installed; it must agree with the scorer."""
+        import compare_arms
+        steps = re.split(r"\n      - ", self.text)
+        step = next(s for s in steps if s.startswith("name: Bind job identity and enforce approved CPU"))
+        patterns = re.findall(r"grep -Eq '([^']+)'", step)
+        self.assertEqual(len(patterns), 1)
+        # The CPU model names of run 46266477832's 30 hosted runners (custody identity.txt), by count.
+        real = {"AMD EPYC 7763 64-Core Processor": True, "AMD EPYC 9V45 96-Core Processor": True,
+                "AMD EPYC 9V74 80-Core Processor": False, "Intel(R) Xeon(R) 6973P-C": False,
+                "Intel(R) Xeon(R) 6975P-C": False, "INTEL(R) XEON(R) PLATINUM 8573C": False}
+        invented = {"AMD EPYC 7763": True, "AMD EPYC 9V45 96-Core Processor extra": True,
+                    "AMD EPYC 77630 64-Core Processor": False, "AMD EPYC 7763x": False, "AMD EPYC 9V455": False,
+                    "AMD EPYC 7B13 64-Core Processor": False, "AMD EPYC 9V74": False, "AMD EPYC 9R14 96-Core Processor": False,
+                    "xAMD EPYC 7763 64-Core Processor": False, "Intel(R) Xeon(R) Platinum 8272CL AMD EPYC 7763": False,
+                    "": False}
+        for model, approved in {**real, **invented}.items():
+            grep = subprocess.run(["bash", "-c", f"printf '%s' \"$1\" | grep -Eq '{patterns[0]}'", "bash", model])
+            self.assertEqual(grep.returncode == 0, approved, model)
+            # The scorer judges the same strings the same way, so no job is admitted that it then refuses.
+            self.assertEqual(compare_arms.APPROVED_CPU.fullmatch(model) is not None, approved, model)
 
     def test_preflight_step_precedes_every_matlab_step_in_query_jobs(self):
         steps = re.split(r"\n      - ", self.text)
@@ -324,9 +346,34 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotRegex(steps[pre], r"(?m)^\s*(matlab|\S*/matlab)\s")
         self.assertIn('"$d/preflight.sh" "$d/preflight_check.py"', self.text)
 
-    def test_exactly_one_preflight_step_and_no_continue_on_error(self):
+    def test_exactly_one_preflight_step_and_continue_on_error_only_for_the_static_record(self):
         self.assertEqual(self.text.count("ABI preflight"), 1)
-        self.assertNotIn("continue-on-error", self.text)
+        steps = re.split(r"\n      - ", self.text)
+        names = [s.splitlines()[0] for s in steps]
+        self.assertEqual(self.text.count("continue-on-error"), 1)
+        static = [s for s in steps if "continue-on-error" in s]
+        self.assertEqual(len(static), 1)
+        self.assertIn("Static record of MATLAB's BLAS/LAPACK wrapper libraries", static[0].splitlines()[0])
+        self.assertNotIn("ABI preflight", static[0])
+
+    def test_static_wrapper_record_is_query_only_before_matlab_and_cannot_fail_the_job(self):
+        steps = re.split(r"\n      - ", self.text)
+        pre = next(i for i, s in enumerate(steps) if "ABI preflight" in s.splitlines()[0])
+        rec = next(i for i, s in enumerate(steps) if "Static record of MATLAB's BLAS/LAPACK" in s.splitlines()[0])
+        quiet = next(i for i, s in enumerate(steps) if "Identical startup, uninstrumented or read-only query" in s)
+        verbose = next(i for i, s in enumerate(steps) if "Identical startup, verbose-only" in s)
+        self.assertTrue(pre < rec < quiet < verbose)
+        step = steps[rec]
+        self.assertIn("if: matrix.arm == 'query-only'", step)
+        self.assertIn("continue-on-error: true", step)
+        self.assertRegex(step, r"timeout-minutes: [1-9]\b")
+        self.assertIn('bash "$d/wrapper_static.sh"', step)
+        self.assertNotIn("uses:", step)
+        self.assertNotRegex(step, r"(?m)^\s*(matlab|\S*/matlab)\s")
+        self.assertIn('"$d/wrapper_static.sh" .github', self.text)    # bound in identity.txt
+        # Nothing reads the record: not the receipt, not the scorer.
+        for name in ("arm_receipt.py", "score_replicas.py", "compare_arms.py", "hash_loaded.py", "preflight_check.py"):
+            self.assertNotIn("wrapper-static", (REPO/"Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428"/name).read_text(), name)
 
 
 if __name__ == "__main__":

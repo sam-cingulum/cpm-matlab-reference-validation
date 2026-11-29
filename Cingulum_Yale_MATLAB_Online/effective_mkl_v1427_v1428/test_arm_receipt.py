@@ -110,8 +110,11 @@ class ReceiptTest(unittest.TestCase):
         for stage in stages:
             lines += [f"stage={stage}", "maxNumCompThreads=1"]
             for key,value in a.CONTROLS.items():
+                # Genuine MATLAB R2026b clears MKL_NUM_THREADS from its own environment (<empty> in
+                # every snapshot of run 46266477832) and leaves the other two controls as launched.
+                current = "<empty>" if key == "MKL_NUM_THREADS" else value
                 lines += [f"initial {key} count=1", f"initial {key}={value}",
-                          f"MATLAB current {key}={value}"]
+                          f"MATLAB current {key}={current}"]
             verbose = arm == "verbose-only"
             lines += [f"initial MKL_VERBOSE count={int(verbose)}"]
             if verbose:
@@ -270,9 +273,7 @@ class ReceiptTest(unittest.TestCase):
             job = self.fixture(root,"uninstrumented")
             entry = root/"entry.txt"
             text = entry.read_text()
-            entry.write_text(text.replace("MATLAB current MKL_NUM_THREADS=1","MATLAB current MKL_NUM_THREADS=<empty>"))
-            self.assertEqual(receipt(root,"uninstrumented",job)["strict_startup"],"STRICT_CONTROLS_FAIL")
-            entry.write_text(text)
+            self.assertEqual(receipt(root,"uninstrumented",job)["strict_startup"],"STRICT_CONTROLS_MATCH")
             output = root/"dot-r2.bin"
             output.write_bytes(bytes.fromhex("0000000000000080")) # signed zero differs
             self.assertEqual(receipt(root,"uninstrumented",job)["status"],"REPEAT_WORD_MISMATCH")
@@ -324,6 +325,72 @@ class ReceiptTest(unittest.TestCase):
     def assertInvalid(self, r, name):
         self.assertEqual(r["status"], "INCOMPLETE_OR_INVALID", (name, r.get("error")))
         self.assertEqual(r["provider"], "UNQUALIFIED", name)
+
+    def test_strict_startup_controls_audit(self):
+        """Control audit (29 Nov 2026 ruling): the launch environment and the command line are
+        judged exactly; MATLAB's own later getenv of MKL_NUM_THREADS is recorded only, because
+        genuine MATLAB clears it and the in-process getters carry that role. Every other control
+        still fails closed, in any single stage."""
+        def edit_stage(text, stage, old, new_text):
+            blocks = text.split("stage=")
+            hit = [i for i, b in enumerate(blocks) if b.startswith(stage + "\n")]
+            self.assertEqual(len(hit), 1)
+            self.assertIn(old, blocks[hit[0]])
+            blocks[hit[0]] = blocks[hit[0]].replace(old, new_text)
+            return "stage=".join(blocks)
+        for arm in a.ARMS:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                job = self.fixture(root, arm)
+                entry = root/"entry.txt"
+                text = entry.read_text()
+                def strict(edited):
+                    entry.write_text(edited)
+                    return receipt(root, arm, job)
+                base = receipt(root, arm, job)
+                self.assertEqual(base["strict_startup"], "STRICT_CONTROLS_MATCH")
+                # What MATLAB really does is recorded, never judged.
+                for stage, block in base["stages"].items():
+                    self.assertEqual(block["controls"]["MKL_NUM_THREADS"], {"initial": ["1"], "current": "<empty>"})
+                for value in ("1", "0", "<unexpected redacted>"):
+                    for stage in base["stages"]:
+                        r = strict(edit_stage(text, stage, "MATLAB current MKL_NUM_THREADS=<empty>",
+                                              f"MATLAB current MKL_NUM_THREADS={value}"))
+                        self.assertEqual(r["strict_startup"], "STRICT_CONTROLS_MATCH", (stage, value))
+                        self.assertEqual(r["stages"][stage]["controls"]["MKL_NUM_THREADS"]["current"], value)
+                # Still fatal, in the first, a middle and the last stage.
+                for stage in (base["stages"].__iter__().__next__(), "after_rep1", "exit"):
+                    for what, old, new_text in (
+                            ("launch MKL_NUM_THREADS", "initial MKL_NUM_THREADS=1", "initial MKL_NUM_THREADS=0"),
+                            ("launch MKL_NUM_THREADS absent", "initial MKL_NUM_THREADS count=1\ninitial MKL_NUM_THREADS=1",
+                             "initial MKL_NUM_THREADS count=0"),
+                            ("launch OMP_NUM_THREADS", "initial OMP_NUM_THREADS=1", "initial OMP_NUM_THREADS=0"),
+                            ("current OMP_NUM_THREADS", "MATLAB current OMP_NUM_THREADS=1", "MATLAB current OMP_NUM_THREADS=0"),
+                            ("launch MKL_CBWR", "initial MKL_CBWR=COMPATIBLE", "initial MKL_CBWR=0"),
+                            ("current MKL_CBWR", "MATLAB current MKL_CBWR=COMPATIBLE", "MATLAB current MKL_CBWR=<empty>"),
+                            ("maxNumCompThreads", "maxNumCompThreads=1", "maxNumCompThreads=2")):
+                        r = strict(edit_stage(text, stage, old, new_text))
+                        self.assertEqual((r["status"] == "EXACT_REPEAT_DIAGNOSTIC", r["strict_startup"]),
+                                         (True, "STRICT_CONTROLS_FAIL"), (arm, stage, what))
+                entry.write_text(text)
+
+    def test_genuine_matlab_entry_logs_match_the_strict_controls(self):
+        """The entry.txt that genuine MATLAB R2026b wrote in run 46266477832 (one per arm, Ubuntu 22.04)
+        is judged by the strict controls. The old rule failed all of them on MKL_NUM_THREADS alone."""
+        real = pathlib.Path(__file__).with_name("real_run_46266477832")
+        for arm in a.ARMS:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                job = self.fixture(root, arm)
+                genuine = (real/f"{arm}.entry.txt").read_bytes()
+                self.assertIn(b"MATLAB current MKL_NUM_THREADS=<empty>\n", genuine)
+                (root/"entry.txt").write_bytes(genuine)
+                r = receipt(root, arm, job)
+                self.assertEqual((r["status"], r["strict_startup"]),
+                                 ("EXACT_REPEAT_DIAGNOSTIC", "STRICT_CONTROLS_MATCH"), arm)
+                for block in r["stages"].values():
+                    self.assertEqual(block["controls"]["MKL_NUM_THREADS"], {"initial": ["1"], "current": "<empty>"})
+                    self.assertEqual(block["controls"]["MKL_CBWR"], {"initial": ["COMPATIBLE"], "current": "COMPATIBLE"})
 
     def test_query_summaries_bound_to_raw_phases(self):
         unq = {"provider_qualification.txt": "UNQUALIFIED_PROVIDER_EVIDENCE\n",

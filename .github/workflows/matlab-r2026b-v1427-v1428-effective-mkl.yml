@@ -11,7 +11,7 @@ jobs:
   startup-only:
     strategy:
       fail-fast: false
-      # At most 6 jobs at once (5 waves for 30 jobs): earlier dispatches never installed MATLAB on more
+      # At most 6 jobs at once (13 waves for 78 jobs, about half of which refuse within a minute): earlier dispatches never installed MATLAB on more
       # than 6 runners together, and a transient install failure of a scored replica counts under the
       # no-rerun rule, so the install load is kept at what has been seen to work.
       max-parallel: 6
@@ -19,23 +19,19 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
         arm: [uninstrumented, query-only, verbose-only]
         # A hosted runner's CPU cannot be chosen: each job refuses an unapproved CPU before MATLAB.
-        # Sam's ruling 29 Nov: 9 uninstrumented replicas per OS, 3 per instrumented arm (30 jobs), so
-        # that a same-CPU baseline very likely exists. score_replicas.py scores the lowest-numbered
-        # approved replica per (os, arm) by its preregistered rule; none is ever rerun.
-        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        # Run 46266477832 found only 15 of 30 hosted runners on an approved CPU (7763 11, 9V45 4), so this
+        # dispatch runs 15 uninstrumented replicas per OS and 12 per instrumented arm (78 jobs) and
+        # score_replicas.py prefers EPYC 7763 for the scored job and its same-CPU baseline (cpu_luck.py:
+        # under 1% chance of NOT_PASS from CPU luck at that mix). It scores the lowest-numbered replica on
+        # the preferred model by its preregistered rule; none is ever rerun.
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         exclude:
-          - {arm: query-only, replica: 4}
-          - {arm: query-only, replica: 5}
-          - {arm: query-only, replica: 6}
-          - {arm: query-only, replica: 7}
-          - {arm: query-only, replica: 8}
-          - {arm: query-only, replica: 9}
-          - {arm: verbose-only, replica: 4}
-          - {arm: verbose-only, replica: 5}
-          - {arm: verbose-only, replica: 6}
-          - {arm: verbose-only, replica: 7}
-          - {arm: verbose-only, replica: 8}
-          - {arm: verbose-only, replica: 9}
+          - {arm: query-only, replica: 13}
+          - {arm: query-only, replica: 14}
+          - {arm: query-only, replica: 15}
+          - {arm: verbose-only, replica: 13}
+          - {arm: verbose-only, replica: 14}
+          - {arm: verbose-only, replica: 15}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -48,7 +44,7 @@ jobs:
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
           mkdir -p "$d/out"
-          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" "$d/preflight.sh" "$d/preflight_check.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
+          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" "$d/preflight.sh" "$d/preflight_check.py" "$d/wrapper_static.sh" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
             echo "Rejected unapproved CPU $model" >&2
@@ -94,6 +90,17 @@ jobs:
           # A standalone process (not MATLAB) dlopens bin/glnxa64/mkl.so and calls the same getters through
           # the same probe code; a crash, a dlopen failure or a wrong value refuses the job before MATLAB.
           bash "$d/preflight.sh" "$(dirname "$file")/../.." "$d/out"
+      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (query-only, record only)
+        if: matrix.arm == 'query-only'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          # Only reads files with readelf/objdump in its own process: nothing is loaded or run, nothing reads
+          # the result, and it cannot fail the job. Facts for gate B's wrapper proof, not a verdict.
+          bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
       - name: Identical startup, uninstrumented or read-only query
         id: action_quiet
         if: matrix.arm != 'verbose-only'
