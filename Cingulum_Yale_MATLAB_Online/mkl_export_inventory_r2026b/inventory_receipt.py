@@ -7,7 +7,7 @@ Two verdicts, kept apart:
 
 no_matlab  MATLAB_EXECUTION_EXCLUDED only if every check below holds,
            otherwise MATLAB_EXECUTION_NOT_EXCLUDED with every reason:
-           - the strace execve trace of inventory.sh parses completely, no exec
+           - the strace execve/execveat trace of inventory.sh parses completely, no exec
              attempt names a path under the MATLAB or matlab-batch tool cache or
              a MATLAB/MathWorks/mpm program, every successful exec is an
              allowlisted tool under /usr/bin or /bin, the trace starts with env
@@ -39,6 +39,7 @@ Exit 0 only when both verdicts pass.
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -70,6 +71,11 @@ TOOL_DIRS = ("/usr/bin/", "/bin/")
 MATLAB_PREFIXES = ("/opt/hostedtoolcache/MATLAB/", "/opt/hostedtoolcache/matlab-batch/")
 PHASES = ("before_setup", "after_setup", "after_inventory")
 IDENTITY_KEYS = ("run", "attempt", "ref", "head", "job", "os")
+IDENTITY_GRAMMAR = {
+    "run": re.compile(r"[1-9][0-9]*"), "attempt": re.compile(r"[1-9][0-9]*"),
+    "ref": re.compile(r"refs/[A-Za-z0-9._/-]+"), "head": re.compile(r"[0-9a-f]{40}"),
+    "job": re.compile(r"[A-Za-z0-9_-]+"), "os": re.compile(r"ubuntu-(?:22\.04|24\.04)"),
+}
 NO_MATLAB_FIXED = (
     ("home_matlab_before_setup", "absent"),
     ("path_command_matlab", "absent"),
@@ -80,12 +86,17 @@ NO_MATLAB_FIXED = (
 )
 SHA = re.compile(r"[0-9a-f]{64}")
 EXEC_START = re.compile(r'(\d+) +execve\("([^"\\]*)", (.*)$')
-EXEC_RESUMED = re.compile(r"(\d+) +<\.\.\. execve resumed>(.*)$")
+# execveat(dirfd, "path", ...): strace prints AT_FDCWD or a descriptor, possibly with its path.
+EXECAT_START = re.compile(r'(\d+) +execveat\((AT_FDCWD|\d+(?:<[^>]*>)?), "([^"\\]*)", (.*)$')
+EXEC_RESUMED = re.compile(r"(\d+) +<\.\.\. execve(?:at)? resumed>(.*)$")
 EXEC_RESULT = re.compile(r".*\) += (0|-1 [A-Z][A-Z0-9]* \([^()]*\))$")
 DYNSYM_HEAD = re.compile(r"Symbol table '\.dynsym' contains (\d+) entr(?:y|ies):")
 DYNSYM_COLS = re.compile(r" +Num: +Value +Size +Type +Bind +Vis +Ndx +Name")
+# readelf prints a type or binding it has no name for as "<OS specific>: 10" (GNU_UNIQUE is
+# STB_LOOS = 10) or "<processor specific>: N"; the libmw* libraries have 8 such rows each.
+DYNSYM_TOKEN = r"[A-Z_0-9]+|<(?:OS|processor) specific>: \d+"
 DYNSYM_ROW = re.compile(
-    r" *(\d+): ([0-9a-f]+) +(\d+|0x[0-9a-f]+) ([A-Z_0-9]+) +([A-Z_0-9]+) +"
+    r" *(\d+): ([0-9a-f]+) +(\d+|0x[0-9a-f]+) (" + DYNSYM_TOKEN + r") +(" + DYNSYM_TOKEN + r") +"
     r"([A-Z_0-9]+) +(UND|ABS|COM|\d+) ?(.*)"
 )
 NM_LINE = re.compile(r"(?:[0-9a-f]+| +) ([A-Za-z?]) (\S+)")
@@ -132,6 +143,10 @@ def matlab_name(name):
 
 
 def under_matlab(path):
+    """Under a MATLAB tool cache once the path is normalised: repeated slashes, "." and ".."
+    are resolved lexically first, so /opt/hostedtoolcache//MATLAB/x is still caught."""
+    if path.startswith("/"):
+        path = posixpath.normpath("/" + path.lstrip("/"))
     return any(path.startswith(prefix) or path == prefix[:-1] for prefix in MATLAB_PREFIXES)
 
 
@@ -144,7 +159,8 @@ def identity(out):
     for key, line in zip(IDENTITY_KEYS, lines):
         require(line.startswith(key + "="), f"identity.txt: expected {key}= line")
         value = line[len(key) + 1:]
-        require(value != "" and value == value.strip(), f"identity.txt: bad {key} value")
+        require(value != "" and value == value.strip() and IDENTITY_GRAMMAR[key].fullmatch(value) is not None,
+                f"identity.txt: bad {key} value")
         record[key] = value
     models = [line[len("Model name:"):].lstrip(" ") for line in lines if line.startswith("Model name:")]
     require(len(models) >= 1 and models[0] != "", "identity.txt: no lscpu Model name")
@@ -166,9 +182,17 @@ def check_trace(path):
         if "execve" not in line:
             continue
         start = EXEC_START.fullmatch(line)
+        at = EXECAT_START.fullmatch(line)
         resumed = EXEC_RESUMED.fullmatch(line)
-        if start:
-            pid, exe, rest = start.groups()
+        if start or at:
+            if start:
+                pid, exe, rest = start.groups()
+            else:
+                pid, dirfd, exe, rest = at.groups()
+                # execveat relative to a descriptor, or of no path at all (fexecve), names no
+                # file this reader can place outside the MATLAB caches: refuse it.
+                if exe == "" or (dirfd != "AT_FDCWD" and not exe.startswith("/")):
+                    problems.append(f"execve.trace:{number}: execveat of a file that is not named by an absolute path")
             if rest.endswith("<unfinished ...>"):
                 if pid in pending:
                     problems.append(f"execve.trace:{number}: second unfinished exec for pid {pid}")
@@ -435,10 +459,13 @@ def inventory(out, record):
     report["probe_name_variants"] = variants
     try:
         scanned = tsv(out / "scanned.tsv", 2)
-        require(all(state in ("elf", "not_elf") for state, _ in scanned), "scanned.tsv: bad state")
+        require(all(state in ("elf", "not_elf", "elf_nm_failed") for state, _ in scanned), "scanned.tsv: bad state")
         elf = {rel for state, rel in scanned if state == "elf"}
-        require(len(elf) + sum(state == "not_elf" for state, _ in scanned) == len({rel for _, rel in scanned}),
-                "scanned.tsv: repeated file")
+        require(len(scanned) == len({rel for _, rel in scanned}), "scanned.tsv: repeated file")
+        # A file that is ELF but whose dynamic symbols could not be read is a gap in the scan, not "not ELF".
+        failed = sorted(rel for state, rel in scanned if state == "elf_nm_failed")
+        if failed:
+            problems.append("scanned.tsv: nm -D failed on ELF files: " + ", ".join(failed))
         for state, rel in targets:
             if state == "present" and rel.startswith(("bin/glnxa64/", "sys/os/glnxa64/")):
                 require(rel in elf, f"scanned.tsv: target {rel} not scanned as ELF")

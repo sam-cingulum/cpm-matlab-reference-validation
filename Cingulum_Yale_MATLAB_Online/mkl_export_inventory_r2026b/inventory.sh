@@ -2,7 +2,7 @@
 # Read-only export inventory of the installed MATLAB R2026b maths libraries.
 # It never executes MATLAB: it only reads files with readelf, nm, strings,
 # sha256sum, stat, find, sort, grep, cat and cut. The workflow runs it under
-# strace (execve) with PATH=/usr/bin:/bin; inventory_receipt.py refuses any
+# strace (execve and execveat) with PATH=/usr/bin:/bin; inventory_receipt.py refuses any
 # exec under the MATLAB root or of a tool not on its allowlist.
 #
 # usage: inventory.sh MATLAB_ROOT OUT_DIR
@@ -70,13 +70,17 @@ find "$root/bin/glnxa64" "$root/sys/os/glnxa64" -type f \( -name '*.so' \
 nmout="$(mktemp)"
 while IFS= read -r -d '' f; do
   rel="${f#"$root"/}"
-  if nm -D -- "$f" > "$nmout" 2> /dev/null; then
+  # not_elf only when readelf does not recognise the file as ELF; an ELF file whose
+  # dynamic symbols nm cannot read is elf_nm_failed, which the receipt reports.
+  if ! readelf -h -- "$f" > /dev/null 2>&1; then
+    printf 'not_elf\t%s\n' "$rel" >> "$out/scanned.tsv"
+  elif nm -D -- "$f" > "$nmout" 2> /dev/null; then
     printf 'elf\t%s\n' "$rel" >> "$out/scanned.tsv"
     while IFS= read -r line; do
       printf '%s\t%s\n' "$rel" "$line"
     done < <(grep -iE 'cbwr|mkl_|threads|omp_|kmp_' "$nmout" || test "$?" = 1) >> "$out/symbols.tsv"
   else
-    printf 'not_elf\t%s\n' "$rel" >> "$out/scanned.tsv"
+    printf 'elf_nm_failed\t%s\n' "$rel" >> "$out/scanned.tsv"
   fi
 done < "$tmp"
 

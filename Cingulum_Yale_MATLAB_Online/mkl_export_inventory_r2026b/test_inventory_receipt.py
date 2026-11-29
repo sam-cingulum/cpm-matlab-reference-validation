@@ -64,6 +64,9 @@ MKL_NM_UNDEFINED = "                 U MKL_Domain_Get_Max_Threads\n             
 SMALL_DYNSYM = dynsym([
     ("dgemm_", "FUNC", "GLOBAL", "DEFAULT", "UND", 0),
     ("mkl_cbwr_set", "FUNC", "GLOBAL", "DEFAULT", "UND", 0),
+    # GNU_UNIQUE (STB_LOOS 10) objects: libmwblas, libmwlapack and libmwmathspec of R2026b each have 8.
+    ("_ZN7example6detail6staticE", "OBJECT", "<OS specific>: 10", "DEFAULT", "27", 16),
+    ("_ZGVN7example6detail6staticE", "OBJECT", "<OS specific>: 10", "DEFAULT", "27", 8),
 ])
 SMALL_NM_UNDEFINED = "                 U dgemm_\n                 U mkl_cbwr_set\n"
 DYNAMIC = (
@@ -233,7 +236,18 @@ NO_MATLAB_CASES = [
     ("bad result", "execve.trace", text_edit(lambda t: t + '890   execve("/usr/bin/nm", ["nm"]) = ?\n'), "unparsed execve result"),
     ("bad resumed result", "execve.trace", text_edit(lambda t: t + '891   execve("/usr/bin/nm", ["nm"] <unfinished ...>\n891   <... execve resumed>) = ?\n'), "unparsed execve result"),
     ("escaped path", "execve.trace", text_edit(lambda t: t + '892   execve("/usr/bin/n\\x6d", ["nm"]) = 0\n'), "unparsed execve record"),
-    ("execveat", "execve.trace", text_edit(lambda t: t + '893   execveat(3, "matlab", []) = 0\n'), "unparsed execve record"),
+    ("execveat of matlab", "execve.trace", text_edit(lambda t: t + f'893   execveat(AT_FDCWD, "{ROOT}/bin/matlab", ["m"], 0x1 /* 3 vars */, 0) = 0\n'), "MATLAB exec attempt"),
+    ("failed execveat of matlab", "execve.trace", text_edit(lambda t: t + f'893   execveat(AT_FDCWD, "{ROOT}/bin/matlab", ["m"], 0x1 /* 3 vars */, 0) = -1 ENOENT (No such file or directory)\n'), "MATLAB exec attempt"),
+    ("execveat relative to a descriptor", "execve.trace", text_edit(lambda t: t + '893   execveat(3</tmp/x>, "matlab", ["m"], 0x1 /* 3 vars */, 0) = 0\n'), "not named by an absolute path"),
+    ("fexecve", "execve.trace", text_edit(lambda t: t + '893   execveat(5, "", ["m"], 0x1 /* 3 vars */, AT_EMPTY_PATH) = 0\n'), "not named by an absolute path"),
+    ("execveat unlisted tool", "execve.trace", text_edit(lambda t: t + '893   execveat(AT_FDCWD, "/usr/bin/python3", ["p"], 0x1 /* 3 vars */, 0) = 0\n'), "outside the allowlist"),
+    ("execveat resumed matlab", "execve.trace", text_edit(lambda t: t + f'894   execveat(AT_FDCWD, "{ROOT}/bin/matlab", ["m"], 0x1 <unfinished ...>\n894   <... execveat resumed>) = 0\n'), "MATLAB exec attempt"),
+    ("execveat unfinished", "execve.trace", text_edit(lambda t: t + '894   execveat(AT_FDCWD, "/usr/bin/nm", ["nm"], 0x1 <unfinished ...>\n'), "never finished"),
+    ("failed attempt, double slash", "execve.trace", text_edit(lambda t: t + exec_line("/opt/hostedtoolcache//MATLAB/2026.2.999/x64/bin/glnxa64/helper", "-1 ENOENT (No such file or directory)")), "MATLAB exec attempt"),
+    ("failed attempt, dot-dot", "execve.trace", text_edit(lambda t: t + exec_line("/usr/bin/../../opt/hostedtoolcache/MATLAB/2026.2.999/x64/bin/helper", "-1 ENOENT (No such file or directory)")), "MATLAB exec attempt"),
+    ("failed attempt, dot", "execve.trace", text_edit(lambda t: t + exec_line("/opt/hostedtoolcache/./matlab-batch/v1/x64/matlab-batch", "-1 ENOENT (No such file or directory)")), "MATLAB exec attempt"),
+    ("failed attempt, leading double slash", "execve.trace", text_edit(lambda t: t + exec_line("//opt/hostedtoolcache/MATLAB/2026.2.999/x64/bin/helper", "-1 ENOENT (No such file or directory)")), "MATLAB exec attempt"),
+    ("snapshot exe, double slash", "procs-after_setup.tsv", text_edit(lambda t: t + "4007\tx\t/opt/hostedtoolcache//MATLAB/2026.2.999/x64/bin/glnxa64/helper\n"), "MATLAB process"),
     ("first exec not env", "execve.trace", text_edit(lambda t: exec_line("/usr/bin/bash", pid="5") + t), "not env"),
     ("no readelf", "execve.trace", text_edit(lambda t: "".join(line for line in t.splitlines(True) if "/usr/bin/readelf" not in line)), "readelf never ran"),
     ("no strings", "execve.trace", text_edit(lambda t: "".join(line for line in t.splitlines(True) if "/usr/bin/strings" not in line)), "strings never ran"),
@@ -310,6 +324,17 @@ INVENTORY_CASES = [
     ("identity value", "identity.txt", text_edit(lambda t: t.replace("attempt=1", "attempt=1 ")), "bad attempt value"),
     ("identity crlf", "identity.txt", lambda d: d.replace(b"\n", b"\r\n"), "CR byte"),
     ("identity short", "identity.txt", lambda d: b"run=1\n", "too short"),
+    ("identity run", "identity.txt", text_edit(lambda t: t.replace("run=46300000000", "run=abc")), "bad run value"),
+    ("identity zero attempt", "identity.txt", text_edit(lambda t: t.replace("attempt=1", "attempt=0")), "bad attempt value"),
+    ("identity ref", "identity.txt", text_edit(lambda t: t.replace("ref=refs/heads/main", "ref=main branch")), "bad ref value"),
+    ("identity head", "identity.txt", text_edit(lambda t: t.replace("c" * 40, "c" * 39)), "bad head value"),
+    ("identity head upper", "identity.txt", text_edit(lambda t: t.replace("c" * 40, "C" * 40)), "bad head value"),
+    ("identity job", "identity.txt", text_edit(lambda t: t.replace("job=inventory", "job=in ventory")), "bad job value"),
+    ("identity os", "identity.txt", text_edit(lambda t: t.replace("os=ubuntu-24.04", "os=ubuntu-20.04")), "bad os value"),
+    ("identity os suffix", "identity.txt", text_edit(lambda t: t.replace("os=ubuntu-24.04", "os=ubuntu-24.04x")), "bad os value"),
+    ("elf whose nm failed", "scanned.tsv", text_edit(lambda t: t + "elf_nm_failed\tbin/glnxa64/broken.so\n"), "nm -D failed on ELF files: bin/glnxa64/broken.so"),
+    ("elf target whose nm failed", "scanned.tsv", text_edit(lambda t: t.replace("elf\tbin/glnxa64/libmwlapack.so", "elf_nm_failed\tbin/glnxa64/libmwlapack.so")), "nm -D failed on ELF files: bin/glnxa64/libmwlapack.so"),
+    ("dynsym unknown bind form", "lib/mkl.so.dynsym.txt", text_edit(lambda t: t.replace("FUNC    GLOBAL DEFAULT   12 MKL_CBWR_Get", "FUNC    <bogus>: 10 DEFAULT   12 MKL_CBWR_Get")), "unparsed row"),
 ]
 
 
@@ -398,7 +423,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(hits, ["for c in matlab matlab-batch mpm; do"])
 
     def test_trace_and_identity(self):
-        self.assertIn("strace -f -qq -s 256 -e trace=execve -e signal=none -o \"$d/out/execve.trace\"", self.text)
+        self.assertIn("strace -f -qq -s 256 -e trace=execve,execveat -e signal=none -o \"$d/out/execve.trace\"", self.text)
         self.assertIn("env -i PATH=/usr/bin:/bin HOME=\"$HOME\" LC_ALL=C bash \"$d/inventory.sh\"", self.text)
         self.assertIn('sha256sum "$d/inventory.sh" "$d/snapshot.sh" "$d/inventory_receipt.py" '
                       ".github/workflows/matlab-r2026b-mkl-export-inventory.yml", self.text)
@@ -421,6 +446,20 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(external, set(m.ALLOWED_TOOLS) - {"env", "bash"}, external - set(m.ALLOWED_TOOLS))
 
 
+class UnderMatlab(unittest.TestCase):
+    def test_lexical_normalisation_and_the_cache_directory_itself(self):
+        for path in ("/opt/hostedtoolcache/MATLAB", "/opt/hostedtoolcache/MATLAB/", "/opt/hostedtoolcache/MATLAB/x/bin/matlab",
+                     "/opt/hostedtoolcache//MATLAB/x", "/opt/hostedtoolcache/./MATLAB/x",
+                     "/usr/bin/../../opt/hostedtoolcache/MATLAB/x", "//opt/hostedtoolcache/MATLAB/x",
+                     "/opt/hostedtoolcache/matlab-batch", "/opt/hostedtoolcache/matlab-batch/v1/x64/mb"):
+            with self.subTest(path=path):
+                self.assertTrue(m.under_matlab(path))
+        for path in ("/opt/hostedtoolcache/MATLABx/y", "/opt/hostedtoolcache/other/MATLAB", "/usr/bin/nm",
+                     "/opt/hostedtoolcache/MATLAB/../python/x"):
+            with self.subTest(path=path):
+                self.assertFalse(m.under_matlab(path))
+
+
 def e2e_ready():
     return all(shutil.which(tool) for tool in ("strace", "readelf", "nm", "strings", "env", "bash"))
 
@@ -439,10 +478,12 @@ class EndToEnd(unittest.TestCase):
                 shutil.copyfile(Path(libdir, "libm.so.6"), root / rel)
             write(root / "bin/matlab", "#!/bin/sh\nexport MKL_CBWR=AUTO\n")
             write(root / "bin/glnxa64/notes.so", "not elf\n")
+            # An ELF header that nm cannot read is a gap in the scan, never "not ELF".
+            (root / "bin/glnxa64/broken.so").write_bytes(Path(libdir, "libm.so.6").read_bytes()[:64])
             out = tmp / "out"
             out.mkdir()
             proc = subprocess.run(
-                ["strace", "-f", "-qq", "-s", "256", "-e", "trace=execve", "-e", "signal=none", "-o",
+                ["strace", "-f", "-qq", "-s", "256", "-e", "trace=execve,execveat", "-e", "signal=none", "-o",
                  str(out / "execve.trace"), "env", "-i", "PATH=/usr/bin:/bin", f"HOME={tmp}", "LC_ALL=C",
                  "bash", str(HERE / "inventory.sh"), str(root), str(out)],
                 capture_output=True, text=True)
@@ -460,6 +501,14 @@ class EndToEnd(unittest.TestCase):
                 no_path = [line for line in (out / "no_matlab.txt").read_text().splitlines(True)
                            if not line.startswith("path_removed\t/opt")]
                 write(out / "no_matlab.txt", "".join(no_path))
+                result = run(out)
+                scanned = (out / "scanned.tsv").read_text()
+                self.assertIn("elf_nm_failed\tbin/glnxa64/broken.so\n", scanned)
+                self.assertNotIn("not_elf\tbin/glnxa64/broken.so", scanned)
+                self.assertNotEqual(result["inventory"], "INVENTORY_COMPLETE")
+                self.assertTrue(any("nm -D failed on ELF files: bin/glnxa64/broken.so" in r for r in result["inventory_reasons"]),
+                                result["inventory_reasons"])
+                write(out / "scanned.tsv", scanned.replace("elf_nm_failed\tbin/glnxa64/broken.so\n", ""))
                 result = run(out)
             finally:
                 m.MATLAB_PREFIXES, m.MATHSPEC_SHA256 = saved
