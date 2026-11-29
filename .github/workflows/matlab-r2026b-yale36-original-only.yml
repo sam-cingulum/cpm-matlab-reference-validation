@@ -31,7 +31,7 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
           echo '3cb1aca1149665a665835f7c6ad9172c21001d5ac7bf0e53bbb4a9139a0ab7d1' " $d/run_yale36_original_only.m" | sha256sum -c -
           echo '0d249fb3acf7fcc759ccb112b719647d20e52bb7f18fb6f4959804d4bf890617' " $d/mkl_probe.c" | sha256sum -c -
-          echo '36137f2ae58d8bcd60fb59399ec9e5d57db0d2128d95b512955e93e330553729' " $d/hash_loaded.py" | sha256sum -c -
+          echo '19c2eb39069842d4a851e2b69e0167d28366f556dda8250e5038930d8d4ddbc0' " $d/hash_loaded.py" | sha256sum -c -
           echo '1eacd443514200faa18629cf1974c9c9ff909b13e9d9b5b5f87245cea39ab169' " $d/public_fixtures.sha256" | sha256sum -c -
           test "$(wc -l < "$d/public_fixtures.sha256")" -eq 18
           sha256sum -c "$d/public_fixtures.sha256"
@@ -232,7 +232,7 @@ jobs:
           providers, phase_owners, phase_libraries, phase_digests = set(), {}, {}, {}
           for phase in ('mkl_before.tsv', 'mkl_after.tsv'):
               rows = [line.split('\t') for line in (output / phase).read_text().splitlines()]
-              # Every probe failure marker is fatal (hash_loaded.py skips noload_unavailable).
+              # Every probe failure marker is fatal, here and in hash_loaded.py 19c2eb39.
               assert not any(row[0] in ('query_unavailable', 'digest_unavailable', 'noload_unavailable') for row in rows)
               assert [row for row in rows if row[0] == 'provider_precheck'] == [['provider_precheck', 'same_mapped_provider']]
               assert [row for row in rows if row[0] == 'provider_postcheck'] == [['provider_postcheck', 'same_mapped_provider']]

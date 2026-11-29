@@ -92,6 +92,10 @@ def parse_phase(log, root):
             digests[row[1]] = (index, pathlib.Path(row[2]), row[3], int(row[4]))
         elif kind == "digest_unavailable":
             raise ValueError("in-process provider digest unavailable")
+        elif kind == "noload_unavailable":
+            # A loaded MATLAB math library that cannot be re-opened without loading
+            # was never searched for the query names: the provider set is incomplete.
+            raise ValueError("noload_unavailable: loaded library not searched")
         elif kind == "backend":
             require(len(row) == 5 and row[1] in ("provider", "global") and row[2] in BACKEND
                     and (row[1], row[2]) not in backends, "invalid backend record")
