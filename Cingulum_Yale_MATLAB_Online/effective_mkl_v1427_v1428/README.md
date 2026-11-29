@@ -108,7 +108,12 @@ mapped provider and all fail-closed in hash_loaded.py:
   receipt's provider, profile and backend fields come from those validated
   values; no summary file is read twice. entry.txt and the maps snapshots
   are MATLAB fprintf('%s\n') output: each must be strict UTF-8 LF lines with
-  no CR, and only LF separates lines.
+  no CR, and only LF separates lines. compare_arms.py reads identity.txt
+  under the same grammar, and refuses surrounding whitespace on every value
+  it uses (run, attempt, ref, head, os, arm, and the lscpu model after its
+  space padding). The job log is GitHub's authenticated output, not a file
+  this suite generates, and keeps its tolerant reading so that a genuine
+  one-shot log is never refused for its format.
   test_hash_loaded.py checks, on all of its CLI cases, that the receipt
   reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
   of those cases through a full receipt in both phases.

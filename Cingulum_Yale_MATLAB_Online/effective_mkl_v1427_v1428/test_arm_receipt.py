@@ -165,6 +165,51 @@ class ReceiptTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"arms differ"):
                 compare(dirs)
 
+    def test_identity_exact(self):
+        # Lead ruling 29 Nov: identity.txt is read as exact bytes with the same LF
+        # grammar; no value the comparison uses may carry surrounding whitespace.
+        def identity_text(arm, model="Model name:                           AMD EPYC 7763 64-Core Processor"):
+            return (f"run=1\nattempt=1\nref=refs/heads/diagnostic\nhead={'a'*40}\njob=diagnostic\n"
+                    f"os=ubuntu-22.04\narm={arm}\nArchitecture:                         x86_64\n{model}\n"
+                    "Linux runner 6.8.0 #1 SMP x86_64 GNU/Linux\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = [pathlib.Path(tmp)/arm for arm in a.ARMS]
+            for root, arm in zip(dirs, a.ARMS):
+                root.mkdir()
+                self.fixture(root, arm)
+                (root/"identity.txt").write_bytes(identity_text(arm).encode())
+            self.assertEqual(compare(dirs)["identity"]["cpu_model"], "AMD EPYC 7763 64-Core Processor")
+            edits = {"CRLF": lambda t: t.replace(b"\n", b"\r\n"), "CR": lambda t: t.replace(b"\n", b"\r"),
+                     "CR before final LF": lambda t: t[:-1] + b"\r\n", "no final LF": lambda t: t[:-1],
+                     "bad UTF-8": lambda t: t + b"\xff\n",
+                     "ref trailing space": lambda t: t.replace(b"ref=refs/heads/diagnostic\n", b"ref=refs/heads/diagnostic \n"),
+                     "ref leading space": lambda t: t.replace(b"ref=refs", b"ref= refs"),
+                     "ref trailing tab": lambda t: t.replace(b"ref=refs/heads/diagnostic\n", b"ref=refs/heads/diagnostic\t\n"),
+                     "head trailing space": lambda t: t.replace(b"a\njob=", b"a \njob="),
+                     "os trailing space": lambda t: t.replace(b"ubuntu-22.04\n", b"ubuntu-22.04 \n"),
+                     "run leading space": lambda t: t.replace(b"run=1", b"run= 1"),
+                     "model trailing space": lambda t: t.replace(b"Processor\n", b"Processor \n"),
+                     "model trailing tab": lambda t: t.replace(b"Processor\n", b"Processor\t\n"),
+                     "model tab padding": lambda t: t.replace(b"Model name:      ", b"Model name:\t"),
+                     "VT joins lines": lambda t: t.replace(b"\nModel name:", b"\x0bModel name:"),
+                     "NEL joins lines": lambda t: t.replace(b"\nModel name:", b"\xc2\x85Model name:"),
+                     "U+2028 joins lines": lambda t: t.replace(b"\nModel name:", b"\xe2\x80\xa8Model name:")}
+            for kind, edit in edits.items():
+                for scope in ("one arm", "every arm"):
+                    with self.subTest(kind=kind, scope=scope):
+                        targets = dirs[1:2] if scope == "one arm" else dirs
+                        for root, arm in zip(dirs, a.ARMS):
+                            text = identity_text(arm).encode()
+                            changed = edit(text) if root in targets else text
+                            if root in targets:
+                                self.assertNotEqual(changed, text)
+                            (root/"identity.txt").write_bytes(changed)
+                        with self.assertRaises(ValueError):
+                            compare(dirs)
+            for root, arm in zip(dirs, a.ARMS):
+                (root/"identity.txt").write_bytes(identity_text(arm).encode())
+            self.assertTrue(compare(dirs)["all_exact"])
+
     def test_negatives(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

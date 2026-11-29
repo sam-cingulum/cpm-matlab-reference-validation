@@ -12,21 +12,25 @@ import json
 import pathlib
 import re
 
-from arm_receipt import ARMS, INPUTS, OUTPUTS, read_words, receipt, require
+from arm_receipt import ARMS, INPUTS, OUTPUTS, exact_lines, read_words, receipt, require
 
 
 def identity(out, arm):
-    lines = (out/"identity.txt").read_text().splitlines()
+    # Exact bytes, the same LF grammar as the receipt: no newline translation,
+    # and no surrounding whitespace on any value this comparison relies on.
+    lines = exact_lines((out/"identity.txt").read_bytes(), "identity.txt")
     fields = {}
     for name in ("run", "attempt", "ref", "head", "os", "arm"):
         found = [line.split("=", 1)[1] for line in lines if line.startswith(name+"=")]
-        require(len(found) == 1 and bool(found[0]), f"missing or duplicate {name}")
+        require(len(found) == 1 and bool(found[0]) and found[0] == found[0].strip(),
+                f"missing, duplicate or padded {name}")
         fields[name] = found[0]
     require(fields.pop("arm") == arm, "wrong identity arm")
     require(fields["os"] in ("ubuntu-22.04", "ubuntu-24.04"), "wrong OS")
     require(re.fullmatch(r"[a-f0-9]{40}", fields["head"]) is not None, "invalid execution head")
     require(all(re.fullmatch(r"[1-9][0-9]*", fields[k]) for k in ("run","attempt")), "invalid run/attempt")
-    models = [line.split(":",1)[1].strip() for line in lines if line.startswith("Model name:")]
+    # lscpu pads the value with spaces after the colon; the fullmatch refuses anything trailing.
+    models = [line.split(":",1)[1].lstrip(" ") for line in lines if line.startswith("Model name:")]
     require(len(models) == 1 and re.fullmatch(r"AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*", models[0]),
             "unapproved or ambiguous CPU")
     fields["cpu_model"] = models[0]
