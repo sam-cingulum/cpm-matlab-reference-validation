@@ -40,8 +40,41 @@ assert(~isempty(cmdline) && cmdline(end)==0, 'Malformed MATLAB process command l
 argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
 assert(~isempty(argv{1}), 'Missing MATLAB executable argument');
 argv = argv(2:end);
-single_count = sum(strcmp(argv,'-singleCompThread'));
-batch_count = sum(strcmp(argv,'-batch'));
+% Full startup-token census (counts only, never raw tokens), written before
+% any assertion. Genuine run 46140403066 under the pinned helper 9450d17e
+% showed MATLAB receives -batch once and no -r/-nodesktop/-nosplash; the
+% helper's -r form seen with a stub is an alternate route and is rejected.
+census_flags = {'-singleCompThread','-batch','-r','-nodesktop','-nosplash','-noAppIcon', ...
+    '-nojvm','-nodisplay','-logfile','-sd','-useStartupFolderPref','-softwareopengl'};
+census_counts = zeros(1,numel(census_flags));
+for j = 1:numel(census_flags)
+    census_counts(j) = sum(strcmp(argv,census_flags{j}));
+end
+other_count = numel(argv) - sum(census_counts);
+single_count = census_counts(1);
+batch_count = census_counts(2);
+r_count = census_counts(3);
+% The token after -batch must have the pinned helper's form; only the
+% pattern verdict is kept, never the token (it holds a random temp name).
+helper_command = ['^setenv\(''MW_ORIG_WORKING_FOLDER'',cd\(''/tmp/run_matlab_command-[A-Za-z0-9]{6}''\)\); ', ...
+    'command_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$'];
+batch_at = find(strcmp(argv,'-batch'));
+batch_command = 'ABSENT';
+if numel(batch_at) > 1
+    batch_command = 'AMBIGUOUS';
+elseif isscalar(batch_at) && batch_at < numel(argv)
+    batch_command = 'MISMATCH';
+    if ~isempty(regexp(argv{batch_at+1},helper_command,'once')); batch_command = 'MATCH'; end
+end
+fid = fopen(fullfile(root,'out','argv_census.tsv'),'w');
+assert(fid >= 0, 'Cannot record MATLAB argv census');
+fprintf(fid,'argc\t%d\n',numel(argv)+1);
+for j = 1:numel(census_flags)
+    fprintf(fid,'flag\t%s\t%d\n',census_flags{j},census_counts(j));
+end
+fprintf(fid,'other\t%d\n',other_count);
+fprintf(fid,'batch_command\t%s\n',batch_command);
+fclose(fid);
 threads = maxNumCompThreads;
 fid = fopen(fullfile(root,'out','original_cpu.txt'),'a');
 assert(fid >= 0, 'Cannot record MATLAB entry environment');
@@ -52,6 +85,8 @@ end
 fprintf(fid,'MATLAB entry maxNumCompThreads=%d\n',threads);
 fprintf(fid,'MATLAB entry argv -singleCompThread count=%d\n',single_count);
 fprintf(fid,'MATLAB entry argv -batch count=%d\n',batch_count);
+fprintf(fid,'MATLAB entry argv -r count=%d\n',r_count);
+fprintf(fid,'MATLAB entry argv -batch command=%s\n',batch_command);
 fclose(fid);
 assert(isequal(launch,expected), 'Initial MATLAB process environment mismatch');
 % Owner-approved gate (29 Nov): current getenv MKL_NUM_THREADS is recorded but
@@ -60,6 +95,8 @@ assert(isequal(current(2:3),expected(2:3)), 'Current MATLAB process environment 
 assert(threads == 1, 'A single computational thread is required at entry');
 assert(single_count == 1, 'Exactly one -singleCompThread argument required');
 assert(batch_count == 1, 'Exactly one -batch argument required');
+assert(r_count == 0, 'The -r startup route is not allowed');
+assert(strcmp(batch_command,'MATCH'), 'The -batch command is not the pinned helper form');
 assert(exist('OCTAVE_VERSION','builtin') == 0, 'MathWorks MATLAB required');
 assert(strcmp(version('-release'),'2026b'), 'MATLAB R2026b required');
 assert(contains(version,'(R2026b) Update 1'), 'R2026b Update 1 required');
@@ -117,6 +154,9 @@ provenance.lapack = version('-lapack');
 provenance.max_computation_threads = threads;
 provenance.argv_single_comp_thread_count = single_count;
 provenance.argv_batch_count = batch_count;
+provenance.argv_r_count = r_count;
+provenance.argv_argc = numel(argv)+1;
+provenance.argv_batch_command = batch_command;
 provenance.initial_mkl_num_threads = launch{1};
 provenance.initial_omp_num_threads = launch{2};
 provenance.initial_mkl_cbwr = launch{3};
