@@ -309,6 +309,28 @@ class WorkflowTest(unittest.TestCase):
                          {(o, a, n) for o in sr.OSES for a in sr.ARMS for n in range(1, sr.REPLICAS[a] + 1)})
         self.assertEqual(len(jobs), 78)
 
+    def test_the_approved_cpu_grep_admits_only_7763_and_9v45(self):
+        """The workflow refuses an unapproved hosted CPU before MATLAB is installed; it must agree with the scorer."""
+        import compare_arms
+        steps = re.split(r"\n      - ", self.text)
+        step = next(s for s in steps if s.startswith("name: Bind job identity and enforce approved CPU"))
+        patterns = re.findall(r"grep -Eq '([^']+)'", step)
+        self.assertEqual(len(patterns), 1)
+        # The CPU model names of run 46266477832's 30 hosted runners (custody identity.txt), by count.
+        real = {"AMD EPYC 7763 64-Core Processor": True, "AMD EPYC 9V45 96-Core Processor": True,
+                "AMD EPYC 9V74 80-Core Processor": False, "Intel(R) Xeon(R) 6973P-C": False,
+                "Intel(R) Xeon(R) 6975P-C": False, "INTEL(R) XEON(R) PLATINUM 8573C": False}
+        invented = {"AMD EPYC 7763": True, "AMD EPYC 9V45 96-Core Processor extra": True,
+                    "AMD EPYC 77630 64-Core Processor": False, "AMD EPYC 7763x": False, "AMD EPYC 9V455": False,
+                    "AMD EPYC 7B13 64-Core Processor": False, "AMD EPYC 9V74": False, "AMD EPYC 9R14 96-Core Processor": False,
+                    "xAMD EPYC 7763 64-Core Processor": False, "Intel(R) Xeon(R) Platinum 8272CL AMD EPYC 7763": False,
+                    "": False}
+        for model, approved in {**real, **invented}.items():
+            grep = subprocess.run(["bash", "-c", f"printf '%s' \"$1\" | grep -Eq '{patterns[0]}'", "bash", model])
+            self.assertEqual(grep.returncode == 0, approved, model)
+            # The scorer judges the same strings the same way, so no job is admitted that it then refuses.
+            self.assertEqual(compare_arms.APPROVED_CPU.fullmatch(model) is not None, approved, model)
+
     def test_preflight_step_precedes_every_matlab_step_in_query_jobs(self):
         steps = re.split(r"\n      - ", self.text)
         names = [s.splitlines()[0] for s in steps]
