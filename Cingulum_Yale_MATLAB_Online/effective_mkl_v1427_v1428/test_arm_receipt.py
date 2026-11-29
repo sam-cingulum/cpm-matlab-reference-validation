@@ -20,7 +20,9 @@ class ReceiptTest(unittest.TestCase):
                 (root/f).write_text("SAME_MAPPED_PROVIDER_BEFORE_AFTER\n"
                                     if f == "provider_qualification.txt" else
                                     "EFFECTIVE_PROFILE_MATCH\n"
-                                    if f == "effective_profile.txt" else "")
+                                    if f == "effective_profile.txt" else
+                                    "BACKEND_PROVIDER_OWNS_ALL | provider dgemm_=/x\n"
+                                    if f == "backend_ownership.txt" else "")
         for stage in stages:
             lines += [f"stage={stage}", "maxNumCompThreads=1"]
             for key,value in a.CONTROLS.items():
@@ -80,12 +82,34 @@ class ReceiptTest(unittest.TestCase):
                     self.assertIn("without qualified provider",bad_r["error"])
                     (root/"effective_profile.txt").write_text(
                         "EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified\n")
+                    (root/"backend_ownership.txt").write_text(
+                        "BACKEND_UNPROVEN: provider evidence unqualified | unqualified\n")
                     mismatch = a.receipt(root,arm,job)
                     self.assertEqual(mismatch["status"],"EXACT_REPEAT_DIAGNOSTIC",mismatch)
                     self.assertTrue(mismatch["effective_profile"].startswith(
                         "EFFECTIVE_PROFILE_MISMATCH: "))
                     (root/"provider_qualification.txt").write_text("SAME_MAPPED_PROVIDER_BEFORE_AFTER\n")
                     (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MATCH\n")
+                    (root/"backend_ownership.txt").write_text("BACKEND_PROVIDER_OWNS_ALL | provider dgemm_=/x\n")
+                    self.assertEqual(r["backend_ownership"], "BACKEND_PROVIDER_OWNS_ALL | provider dgemm_=/x")
+                    backend = root/"backend_ownership.txt"
+                    for bad in ("", "BACKEND_PROVIDER_OWNS_ALL\n", "BACKEND_MAYBE | x\n",
+                                "BACKEND_UNPROVEN:  | x\n"):
+                        backend.write_text(bad)
+                        bad_r = a.receipt(root,arm,job)
+                        self.assertEqual(bad_r["status"],"INCOMPLETE_OR_INVALID")
+                        self.assertIn("invalid backend ownership verdict",bad_r["error"])
+                    backend.write_text("BACKEND_UNPROVEN: before dgemm_ owned by /y (r-xp) | provider dgemm_=/y\n")
+                    self.assertEqual(a.receipt(root,arm,job)["status"],"EXACT_REPEAT_DIAGNOSTIC")
+                    (root/"provider_qualification.txt").write_text("UNQUALIFIED_PROVIDER_EVIDENCE\n")
+                    (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified\n")
+                    backend.write_text("BACKEND_PROVIDER_OWNS_ALL | provider dgemm_=/x\n")
+                    bad_r = a.receipt(root,arm,job)
+                    self.assertIn("backend ownership without qualified provider",bad_r["error"])
+                    (root/"provider_qualification.txt").write_text("SAME_MAPPED_PROVIDER_BEFORE_AFTER\n")
+                    (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MATCH\n")
+                else:
+                    self.assertEqual(r["backend_ownership"], "NOT_APPLICABLE_NO_QUERY")
                 self.assertEqual(r["job_log"]["status"],"VERBOSE_NTHR_COMPLETE"
                                  if arm=="verbose-only" else "QUIET_LOG_OBSERVED")
                 self.assertEqual(a.receipt(root,arm)["job_log"]["status"],"AWAITING_AUTHENTICATED_JOB_LOG")
@@ -99,11 +123,16 @@ class ReceiptTest(unittest.TestCase):
                 (root/"identity.txt").write_text(
                     f"run=1\nattempt=1\nref=refs/heads/diagnostic\nhead={'a'*40}\n"
                     f"os=ubuntu-22.04\narm={arm}\nModel name: AMD EPYC 9V45\n")
-            self.assertTrue(compare(dirs)["all_exact"])
+            clean = compare(dirs)
+            self.assertTrue(clean["all_exact"])
+            self.assertEqual(clean["instrument_side_effects"],
+                             {"query-only": "NO_OBSERVED_WORD_EFFECT", "verbose-only": "NO_OBSERVED_WORD_EFFECT"})
             for rep in (1,2):
                 (dirs[1]/f"dot-r{rep}.bin").write_bytes(bytes.fromhex("0000000000000080"))
             result = compare(dirs)
             self.assertFalse(result["all_exact"])
+            self.assertEqual(result["instrument_side_effects"],
+                             {"query-only": "WORD_EFFECT_OBSERVED", "verbose-only": "NO_OBSERVED_WORD_EFFECT"})
             self.assertEqual(result["comparisons"]["dot"]["query-only"],0)
             identity = dirs[2]/"identity.txt"
             identity.write_text(identity.read_text().replace("AMD EPYC 9V45","AMD EPYC 7763"))
