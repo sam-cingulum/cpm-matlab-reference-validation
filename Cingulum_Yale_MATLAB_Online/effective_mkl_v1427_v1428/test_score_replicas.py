@@ -208,6 +208,7 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual(effects["query-only"]["baseline_replica"], 1)
 
     def test_overall_verdict_passes_only_when_everything_passes(self):
+        a_arms = a.ARMS
         result = self.score({})
         self.assertTrue(result["dispatch_complete"])
         self.assertEqual(result["overall_verdict"], "PASS")
@@ -229,7 +230,19 @@ class ScoringTest(unittest.TestCase):
                 (root/"ubuntu-24.04-query-only-r1"/f"dot-r{rep}.bin").write_bytes(bytes.fromhex("0000000000000080"))
             result = sr.score(root, VALIDATOR)
             self.assertFalse(result["side_effects_all_clear"])
-            self.assertEqual(result["overall_verdict"], "PASS")  # the arm gates all pass; the word effect is reported beside it
+            # Zero tolerance: every arm gate passes, yet an observed word effect is not a pass.
+            self.assertEqual(result["os"]["ubuntu-24.04"]["side_effects"]["query-only"]["verdict"], "WORD_EFFECT_OBSERVED")
+            self.assertTrue(all(result["os"][o]["arms"][a]["gate"] == sr.PASSING_GATES[a] for o in sr.OSES for a in a_arms))
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+        # An unmeasured side effect (no uninstrumented replica on the instrument's CPU model) is not a pass either.
+        models = {("ubuntu-22.04", "query-only", 1): C9V45}
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in (1, 2, 3)})
+        result = self.score(models)
+        self.assertTrue(result["dispatch_complete"])
+        self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NO_SAME_CPU_BASELINE")
+        self.assertTrue(all(result["os"][o]["arms"][a]["gate"] == sr.PASSING_GATES[a] for o in sr.OSES for a in a_arms))
+        self.assertFalse(result["side_effects_all_clear"])
+        self.assertEqual(result["overall_verdict"], "NOT_PASS")
 
     def test_refusals(self):
         def mutate(edit):

@@ -28,11 +28,13 @@ unapproved CPU model refuses before MATLAB. Written before the dispatch:
   6. The hypothesis records (H1 to H3) of an OS are those of its scored jobs,
      restated, never judged.
   7. dispatch_complete is true only when all 2 x 3 x 3 = 18 job directories are
-     present. overall_verdict is PASS only when dispatch_complete is true and all
-     six scored arm gates are the passing ones (QUERY_GATE_MATCH, VERBOSE_BACKUP_COMPLETE,
-     REPEAT_EXACT); anything else, including NO_APPROVED_CPU_JOB, any INCONCLUSIVE
-     gate, a failed receipt or a missing job, is NOT_PASS. Side-effect verdicts are
-     reported next to it (side_effects_all_clear) and do not change overall_verdict.
+     present. overall_verdict is PASS only when dispatch_complete is true, all six
+     scored arm gates are the passing ones (QUERY_GATE_MATCH, VERBOSE_BACKUP_COMPLETE,
+     REPEAT_EXACT) and side_effects_all_clear is true (every instrument side-effect
+     verdict is NO_OBSERVED_WORD_EFFECT). Anything else is NOT_PASS: NO_APPROVED_CPU_JOB,
+     any INCONCLUSIVE gate, a failed receipt, a missing job, WORD_EFFECT_OBSERVED,
+     NO_SAME_CPU_BASELINE, NOT_COMPARABLE or NO_SCORED_JOB. Zero tolerance: an unmeasured
+     side effect is not a pass.
 
 The result is facts. Beyond the arm-level fields and overall_verdict defined here
 it contains no sentence that says a gate is passed, and it never changes what any
@@ -53,8 +55,8 @@ RULE = ("per (os, arm): replicas are read in order 1, 2, 3; the lowest-numbered 
         "is approved is scored, whatever its outcome; an absent lower-numbered replica makes the arm "
         "INCONCLUSIVE_LOWER_REPLICA_ABSENT and nothing higher is scored; instrument side effects are judged "
         "against the lowest-numbered uninstrumented replica on the same CPU model (same absence rule); "
-        "all other replicas are recorded; overall_verdict is PASS only when all 18 jobs are present and every "
-        "arm gate is a passing one")
+        "all other replicas are recorded; overall_verdict is PASS only when all 18 jobs are present, every "
+        "arm gate is a passing one and every side-effect verdict is NO_OBSERVED_WORD_EFFECT")
 NO_APPROVED = "NO_APPROVED_CPU_JOB"
 ABSENT = "INCONCLUSIVE_LOWER_REPLICA_ABSENT"
 PASSING_GATES = {"query-only": "QUERY_GATE_MATCH", "verbose-only": "VERBOSE_BACKUP_COMPLETE",
@@ -201,11 +203,11 @@ def score(jobs_dir, validator=None):
                                 "matlab_ran": (directory/"entry.txt").is_file()})
                 result["replica_table"].append(row)
     result["dispatch_complete"] = all((o, a, n) in jobs for o in OSES for a in ARMS for n in range(1, REPLICAS + 1))
-    result["overall_verdict"] = ("PASS" if result["dispatch_complete"]
-                                 and all(result["os"][o]["arms"][a]["gate"] == PASSING_GATES[a] for o in OSES for a in ARMS)
-                                 else "NOT_PASS")
     result["side_effects_all_clear"] = all(c["verdict"] == "NO_OBSERVED_WORD_EFFECT"
                                            for o in OSES for c in result["os"][o]["side_effects"].values())
+    result["overall_verdict"] = ("PASS" if result["dispatch_complete"] and result["side_effects_all_clear"]
+                                 and all(result["os"][o]["arms"][a]["gate"] == PASSING_GATES[a] for o in OSES for a in ARMS)
+                                 else "NOT_PASS")
     return result
 
 

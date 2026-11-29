@@ -47,7 +47,9 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
 - Threads: the internal getters mkl_serv_get_max_threads,
   mkl_serv_domain_get_max_threads (BLAS 1, LAPACK 5) and mkl_serv_get_dynamic,
   read in-process, getters only, before and after. Every thread value must be 1;
-  dynamic is recorded, must be 0 or 1, and must not change between phases. Never
+  dynamic is recorded, must be 0 or 1, and must not change between phases.
+  Sam's ruling 29 Nov: mkl_serv_get_dynamic may be 0 or 1 and must not change
+  before/after; both thread counts must be 1. Never
   any setter. MKL_VERBOSE NThr:1 per call and maxNumCompThreads = 1 are backup
   evidence only. ABI evidence: on the local oneMKL 2026.0 the domain argument is
   passed by value (libmkl_intel_thread.so.3 reads %edi) and mkl_serv_get_max_threads
@@ -67,7 +69,12 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   (18 jobs). Each job refuses early on an unapproved CPU or a mkl.so that does not
   match the pin. score_replicas.py applies the preregistered rule written in its
   docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
-  whatever its outcome, the others are recorded, nothing is rerun.
+  whatever its outcome, the others are recorded, nothing is rerun. An absent lower-numbered
+  replica makes that arm INCONCLUSIVE_LOWER_REPLICA_ABSENT (nothing higher is scored). The result
+  carries dispatch_complete (all 18 jobs), side_effects_all_clear and overall_verdict: PASS only
+  when all 18 jobs are present, every arm gate is a passing one and every side-effect verdict is
+  NO_OBSERVED_WORD_EFFECT. Zero tolerance: WORD_EFFECT_OBSERVED, NO_SAME_CPU_BASELINE, a missing
+  job or any INCONCLUSIVE gate is NOT_PASS.
 - No-MATLAB ABI preflight (lead's ruling of 29 Nov 2026; every query-only job, after setup-matlab,
   before MATLAB starts): preflight.sh compiles mkl_probe.c with -DCPM_PREFLIGHT (the same run_probe
   code, a standalone main, still one byte-identical file) and, in a process that is not MATLAB,
