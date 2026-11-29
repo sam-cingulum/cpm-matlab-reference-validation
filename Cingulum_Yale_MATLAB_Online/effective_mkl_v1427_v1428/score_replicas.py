@@ -1,10 +1,10 @@
 """Preregistered scoring of the replicated effective-MKL dispatch.
 
-One dispatch runs REPLICAS[arm] replicas of every arm on both Ubuntu releases: 9
-uninstrumented and 3 each of query-only and verbose-only (Sam's ruling 29 Nov: 9
-uninstrumented replicas per OS, 3 per instrumented arm; 30 jobs). The extra plain
-replicas exist so that a same-CPU baseline is very likely to exist for the instrument
-arms. A GitHub-hosted runner's CPU cannot be chosen, and a job that lands on an
+One dispatch runs REPLICAS[arm] replicas of every arm on both Ubuntu releases: 15
+uninstrumented and 12 each of query-only and verbose-only (30 Nov 2026, after run 46266477832:
+that run found only 15 of 30 hosted runners on an approved CPU, and with the first rule a 9/3/3
+design would have missed a same-CPU baseline more often than not; see cpu_luck.py for the
+arithmetic). A GitHub-hosted runner's CPU cannot be chosen, and a job that lands on an
 unapproved CPU model refuses before MATLAB. Written before the dispatch:
 
   1. A job is identified by its own identity.txt (os, arm, replica), never by a
@@ -12,25 +12,25 @@ unapproved CPU model refuses before MATLAB. Written before the dispatch:
   2. A job is approved when its CPU model is exactly an approved one (AMD EPYC
      7763 or 9V45). Approval is read from identity.txt alone, never from how the
      job ended.
-  3. For each (os, arm) the replicas are read in order 1, 2, 3 (up to 9 for uninstrumented) and the scored job
-     is the lowest-numbered approved replica. Whatever happened to it is its
+  3. For each (os, arm) the scored job is chosen from identity.txt alone, by a fixed CPU
+     preference (PREFERENCE: EPYC 7763 first, then 9V45): the lowest-numbered replica
+     on the most preferred approved model that the arm has. Whatever happened to it is its
      result: a failed scored job is NOT replaced by a later replica, and nothing
-     is ever rerun. An ABSENT job directory is not a skipped replica: if a
-     lower-numbered replica is absent before an approved one is found, the arm
-     is INCONCLUSIVE_LOWER_REPLICA_ABSENT and no higher replica is scored (the
-     rule must not depend on which directories somebody assembled). If every
-     replica is present and none is approved the arm has no scored job
-     (NO_APPROVED_CPU_JOB).
+     is ever rerun. An ABSENT job directory is not a skipped replica: the replicas are read in order and a gap
+     met before the job of the most preferred model is found (the absent job could have been it) makes
+     the arm INCONCLUSIVE_LOWER_REPLICA_ABSENT and nothing is scored (the rule must not depend
+     on which directories somebody assembled). If every replica is present and none is approved
+     the arm has no scored job (NO_APPROVED_CPU_JOB).
   4. An instrumented arm's side effect is judged against the lowest-numbered
-     uninstrumented replica (of 1..9) that has the same approved CPU model as that
+     uninstrumented replica (of 1..15) that has the same approved CPU model as that
      arm's scored job (so the baseline is on the same machine type), read in order
-     1..9 with the same absence rule (INCONCLUSIVE_LOWER_REPLICA_ABSENT). If there is none,
+     with the same absence rule (INCONCLUSIVE_LOWER_REPLICA_ABSENT). If there is none,
      the comparison is NO_SAME_CPU_BASELINE, recorded, and no side-effect verdict
      is made. The arm's own receipt is unaffected.
   5. Every other replica is listed with its CPU model and outcome, scored or not.
   6. The hypothesis records (H1 to H3) of an OS are those of its scored jobs,
      restated, never judged.
-  7. dispatch_complete is true only when all 2 x (9 + 3 + 3) = 30 job directories are
+  7. dispatch_complete is true only when all 2 x (15 + 12 + 12) = 78 job directories are
      present. overall_verdict is PASS only when dispatch_complete is true, all six
      scored arm gates are the passing ones (QUERY_GATE_MATCH, VERBOSE_BACKUP_COMPLETE,
      REPEAT_EXACT) and side_effects_all_clear is true (every instrument side-effect
@@ -53,14 +53,17 @@ import arm_receipt
 import compare_arms
 from arm_receipt import ARMS, receipt, require
 
-REPLICAS = {"uninstrumented": 9, "query-only": 3, "verbose-only": 3}   # per OS
-JOBS = len(compare_arms.OSES) * sum(REPLICAS.values())   # 30
-RULE = ("per (os, arm): replicas are read in order (9 uninstrumented, 3 per instrumented arm per OS); the lowest-numbered replica whose identity.txt CPU model "
-        "is approved is scored, whatever its outcome; an absent lower-numbered replica makes the arm "
-        "INCONCLUSIVE_LOWER_REPLICA_ABSENT and nothing higher is scored; instrument side effects are judged "
-        "against the lowest-numbered uninstrumented replica (of 1..9) on the same CPU model (same absence rule); "
-        "all other replicas are recorded; overall_verdict is PASS only when all 30 jobs are present, every "
-        "arm gate is a passing one and every side-effect verdict is NO_OBSERVED_WORD_EFFECT")
+REPLICAS = {"uninstrumented": 15, "query-only": 12, "verbose-only": 12}   # per OS
+JOBS = len(compare_arms.OSES) * sum(REPLICAS.values())   # 78
+# The CPU families the scored job is taken from, most preferred first (identity.txt alone decides).
+PREFERENCE = ("7763", "9V45")
+RULE = ("per (os, arm): replicas are read in order (15 uninstrumented, 12 per instrumented arm per OS); the scored job "
+        "is the lowest-numbered replica whose identity.txt CPU model is the most preferred approved one "
+        "(EPYC 7763, else 9V45) that the arm has, whatever its outcome; an absent replica met before that job "
+        "is found makes the arm INCONCLUSIVE_LOWER_REPLICA_ABSENT and nothing is scored; instrument side effects "
+        "are judged against the lowest-numbered uninstrumented replica (of 1..15) on the same CPU model (same "
+        "absence rule); all other replicas are recorded; overall_verdict is PASS only when all 78 jobs are "
+        "present, every arm gate is a passing one and every side-effect verdict is NO_OBSERVED_WORD_EFFECT")
 NO_APPROVED = "NO_APPROVED_CPU_JOB"
 ABSENT = "INCONCLUSIVE_LOWER_REPLICA_ABSENT"
 PASSING_GATES = {"query-only": "QUERY_GATE_MATCH", "verbose-only": "VERBOSE_BACKUP_COMPLETE",
@@ -86,15 +89,23 @@ def load_jobs(jobs_dir):
     return jobs
 
 
+def cpu_family(model):
+    """'7763' or '9V45' for an approved model, else None (the same exact grammar as the approval)."""
+    match = compare_arms.APPROVED_CPU.fullmatch(model)
+    return match.group(1) if match else None
+
+
 def scored_replica(jobs, os_name, arm):
-    """Rule 3, from identity.txt alone: (replica, None) for the lowest-numbered approved replica, or
-    (None, reason). An absent replica stops the scan: nothing higher is ever scored past a gap."""
-    for number in range(1, REPLICAS[arm] + 1):
-        job = jobs.get((os_name, arm, number))
-        if job is None:
-            return None, ABSENT
-        if job[1]["cpu_approved"]:
-            return number, None
+    """Rule 3, from identity.txt alone: (replica, None) for the lowest-numbered replica on the most preferred
+    approved CPU family the arm has, or (None, reason). A gap met before that job is found stops the scan:
+    nothing is ever scored past an absent replica that could have been the job."""
+    for family in PREFERENCE:
+        for number in range(1, REPLICAS[arm] + 1):
+            job = jobs.get((os_name, arm, number))
+            if job is None:
+                return None, ABSENT
+            if cpu_family(job[1]["cpu_model"]) == family:
+                return number, None
     return None, NO_APPROVED
 
 

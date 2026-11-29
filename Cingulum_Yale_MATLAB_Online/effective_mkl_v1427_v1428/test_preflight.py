@@ -293,7 +293,7 @@ class WorkflowTest(unittest.TestCase):
     text = (REPO / ".github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml").read_text()
 
     def test_matrix_is_the_ruled_job_set_and_matches_the_scorer(self):
-        """Sam's ruling 29 Nov: 9 uninstrumented replicas per OS, 3 per instrumented arm (30 jobs)."""
+        """15 uninstrumented replicas per OS, 12 per instrumented arm (78 jobs), after run 46266477832."""
         import itertools
         import score_replicas as sr
         matrix = yaml.safe_load(self.text)["jobs"]["startup-only"]["strategy"]["matrix"]
@@ -307,7 +307,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(len(jobs), sr.JOBS)
         self.assertEqual({(j["os"], j["arm"], j["replica"]) for j in jobs},
                          {(o, a, n) for o in sr.OSES for a in sr.ARMS for n in range(1, sr.REPLICAS[a] + 1)})
-        self.assertEqual(len(jobs), 30)
+        self.assertEqual(len(jobs), 78)
 
     def test_preflight_step_precedes_every_matlab_step_in_query_jobs(self):
         steps = re.split(r"\n      - ", self.text)

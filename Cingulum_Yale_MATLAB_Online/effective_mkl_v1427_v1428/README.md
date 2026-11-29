@@ -65,23 +65,28 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   ruled 4x4 A*B, A\b and chol; tier 64 repeats them at 64x64 in case MATLAB keeps
   tiny products to itself (an addition to the ruling). The words are saved
   (warm4-*.bin, warm64-*.bin) and compared across arms.
-- Replicas and scoring: one dispatch runs 9 uninstrumented replicas and 3 replicas of each
-  instrumented arm (query-only, verbose-only) on each OS, 30 jobs (Sam's ruling 29 Nov: 9
-  uninstrumented replicas per OS, 3 per instrumented arm; with only 3 plain replicas a same-CPU
-  baseline is missing by luck about half the time, and a missing baseline is NOT_PASS).
-  The workflow matrix is os x arm x replica 1..9 with the instrumented arms' replicas 4..9
-  excluded (a test expands it and compares it with score_replicas.REPLICAS). Jobs beyond the
-  matrix limit queue (max-parallel: 6, so 5 waves of about 10 minutes). Why: no earlier dispatch
-  installed MATLAB on more than 6 runners at once, a transient failure of a scored replica counts under
-  the no-rerun rule, and the full 30 would otherwise start up to 20 installs together. The 15-minute
-  job timeout applies per job once it runs, and a workflow run may last up to 35 days.
-  Each job refuses early on an unapproved CPU or a mkl.so that does not match the pin. score_replicas.py applies the preregistered rule written in its
-  docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
-  whatever its outcome, the others are recorded, nothing is rerun. The baseline for an instrument
-  arm is the lowest-numbered uninstrumented replica (of 1..9) on the same CPU model. An absent lower-numbered
-  replica makes that arm INCONCLUSIVE_LOWER_REPLICA_ABSENT (nothing higher is scored). The result
-  carries dispatch_complete (all 30 jobs), side_effects_all_clear and overall_verdict: PASS only
-  when all 30 jobs are present, every arm gate is a passing one and every side-effect verdict is
+- Replicas and scoring (second dispatch, after run 46266477832): one dispatch runs 15 uninstrumented
+  replicas and 12 replicas of each instrumented arm (query-only, verbose-only) on each OS, 78 jobs.
+  Run 46266477832 found only 15 of its 30 hosted runners on an approved CPU (EPYC 7763 11, 9V45 4; the
+  others 9V74 or Intel Xeon, refused before MATLAB), and a missing same-CPU baseline is NOT_PASS, so the
+  9/3/3 design of that run was more likely than not (57% at that mix) to be NOT_PASS from CPU luck alone,
+  whatever the code did. cpu_luck.py has the exact arithmetic (a closed form checked against brute force
+  through the real scoring functions by test_cpu_luck.py): 15/12/12 under the rule below is 0.49% at the mix
+  of that run, and 6.9% at a pessimistic 35% approved. The workflow matrix is os x arm x replica 1..15 with
+  the instrumented arms' replicas 13..15 excluded (a test expands it and compares it with
+  score_replicas.REPLICAS). Jobs beyond the matrix limit queue (max-parallel: 6; about half of the jobs
+  refuse within a minute). Why 6: no earlier dispatch installed MATLAB on more than 6 runners at once, and a
+  transient failure of a scored replica counts under the no-rerun rule. The 15-minute job timeout applies
+  per job once it runs, and a workflow run may last up to 35 days.
+  Each job refuses early on an unapproved CPU or a mkl.so that does not match the pin. score_replicas.py
+  applies the preregistered rule written in its docstring, a function of identity.txt alone and fixed
+  before the dispatch: the scored job of an (os, arm) is its lowest-numbered replica on the preferred CPU
+  (EPYC 7763; 9V45 only if the arm has no 7763 replica), whatever its outcome; the others are recorded,
+  nothing is rerun. The baseline for an instrument arm is the lowest-numbered uninstrumented replica (of
+  1..15) on the same CPU model, which for 7763 is the scored uninstrumented job itself. An absent replica met before
+  the preferred job is found makes that arm INCONCLUSIVE_LOWER_REPLICA_ABSENT (nothing is scored). The result
+  carries dispatch_complete (all 78 jobs), side_effects_all_clear and overall_verdict: PASS only
+  when all 78 jobs are present, every arm gate is a passing one and every side-effect verdict is
   NO_OBSERVED_WORD_EFFECT. Zero tolerance: WORD_EFFECT_OBSERVED, NO_SAME_CPU_BASELINE, a missing
   job or any INCONCLUSIVE gate is NOT_PASS.
 - No-MATLAB ABI preflight (lead's ruling of 29 Nov 2026; every query-only job, after setup-matlab,
