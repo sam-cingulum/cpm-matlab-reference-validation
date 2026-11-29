@@ -65,7 +65,7 @@ jobs:
             printf 'path_command_%s\tabsent\n' "$c" >> "$d/out/no_matlab.txt"
           done
           rc=0
-          strace -f -qq -s 256 -e trace=execve -e signal=none -o "$d/out/execve.trace" \
+          strace -f -qq -s 256 -e trace=execve,execveat -e signal=none -o "$d/out/execve.trace" \
             env -i PATH=/usr/bin:/bin HOME="$HOME" LC_ALL=C bash "$d/inventory.sh" "$root" "$d/out" || rc="$?"
           printf 'traced_exit\t%s\n' "$rc" >> "$d/out/no_matlab.txt"
           test "$rc" = 0

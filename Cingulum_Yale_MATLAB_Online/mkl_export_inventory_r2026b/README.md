@@ -29,8 +29,12 @@ workflow_dispatch only, matrix ubuntu-22.04 and ubuntu-24.04, one job per OS.
    each one, and exits 88 if `command -v` still finds matlab, matlab-batch or
    mpm.
 3. **Every exec is traced.** inventory.sh runs under
-   `strace -f -e trace=execve` via `env -i PATH=/usr/bin:/bin`. The reader parses
-   every execve record, including split unfinished/resumed ones. It refuses any
+   `strace -f -e trace=execve,execveat` via `env -i PATH=/usr/bin:/bin`. The
+   reader parses every execve and execveat record, including split
+   unfinished/resumed ones; an execveat is judged by its resolved path and a
+   record it cannot resolve is refused. Paths are normalised lexically (`.`,
+   `..`, repeated slashes) before the under-MATLAB test, so `/usr/bin/../../opt/
+   hostedtoolcache/MATLAB/...` is still caught. It refuses any
    attempt, successful or failed, at a path under either tool cache or at a
    program named MATLAB, MathWorks or mpm. It also refuses any successful exec
    that is not exactly /usr/bin or /bin plus one of env, bash, mktemp, mkdir,
@@ -65,7 +69,11 @@ the prefdir check (5) and the snapshot after setup (4) cover that step.
   blas, lapack, libiomp, ompwrapper or gomp, every .spec, and libmwmathspec.so.
 - scanned.tsv and symbols.tsv: every library, MEX file and executable under
   bin/glnxa64 and sys/os/glnxa64, with each dynamic symbol naming cbwr, mkl_,
-  threads, omp_ or kmp_ (any case), imported or defined.
+  threads, omp_ or kmp_ (any case), imported or defined. The scanned.tsv state is
+  `elf` (readelf and nm both worked), `elf_nm_failed` (a valid ELF header but nm
+  failed; the reader reports it as an inventory problem) or `not_elf` (only when
+  `readelf -h` itself fails). nm rows of kind GNU_UNIQUE and `<OS specific>: N`
+  are parsed, and identity lines follow a strict grammar.
 - text/: bin/matlab, bin/.matlab7rc.sh, VersionInfo.xml, and every line under
   bin/ and toolbox/local naming MKL_, KMP_, OMP_, CBWR, BLAS_VERSION or
   LAPACK_VERSION.

@@ -10,22 +10,39 @@
 #include <sys/sysmacros.h>
 #include <stdint.h>
 #include <unistd.h>
+#ifndef CPM_PREFLIGHT
 #include "mex.h"
+#endif
 
-/* Inspect loaded objects only. RTLD_NOLOAD is required; no setters, no MKL link. */
-struct query { const char *name; void *fn; char provider[PATH_MAX]; int ambiguous; char perms[5]; };
-/* Intel oneMKL 2026.0 installed C headers, independently SHA256 pinned:
+/* Inspect loaded objects only. RTLD_NOLOAD is required; no setters, no MKL link.
+ *
+ * Getters, by the export inventory of MATLAB R2026b's mkl.so (run 46253901459):
+ * the public MKL_Get_Max_Threads, MKL_Domain_Get_Max_Threads and MKL_Get_Dynamic
+ * are NOT exported; the internal mkl_serv_get_max_threads,
+ * mkl_serv_domain_get_max_threads and mkl_serv_get_dynamic are, next to
+ * MKL_CBWR_Get and MKL_Get_Version_String. Those internal names are resolved
+ * exactly as spelled there; no other spelling is looked up or called. Their C
+ * ABI is by value: oneMKL 2026.0's libmkl_intel_thread.so.3 defines
+ * int mkl_serv_domain_get_max_threads(int domain) reading the domain from %edi,
+ * mkl_serv_get_max_threads() is that function with domain -1, and the public
+ * C header declares MKL_CBWR_Get(int). The 2025.3 runtime is not available
+ * offline; the build pin in hash_loaded.py limits the claim to the measured one.
+ *
+ * Intel oneMKL 2026.0 installed C headers, independently SHA256 pinned:
  * mkl_service.h 02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7
  * mkl_types.h 0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4
  * Runtime MATLAB version remains separately measured, not assumed identical.
  * mkl_service.h:93 declares int MKL_Domain_Get_Max_Threads(int) and :148 int
  * MKL_CBWR_Get(int). mkl_types.h:119 MKL_DOMAIN_BLAS 1, :123 MKL_DOMAIN_LAPACK
- * 5, :128 MKL_CBWR_BRANCH 1, :129 MKL_CBWR_ALL ~0 (MKL_CBWR_COMPATIBLE is 3 at
- * :139). There is no separate mkl_cbwr.h in oneMKL 2026.0. Every constant used
- * is printed as a "constant" row with its header line, and the parser requires
- * these exact values. */
+ * 5, :128 MKL_CBWR_BRANCH 1, :129 MKL_CBWR_ALL ~0, :137 MKL_CBWR_BRANCH_OFF 1,
+ * :138 MKL_CBWR_AUTO 2, :139 MKL_CBWR_COMPATIBLE 3. There is no separate
+ * mkl_cbwr.h in oneMKL 2026.0. Every constant used is printed as a "constant"
+ * row with its header line, and the parser requires these exact values. */
 enum { QUERY_COUNT = 5, DOMAIN_BLAS = 1, DOMAIN_LAPACK = 5,
-       CBWR_BRANCH = 1, CBWR_ALL = ~0, BACKEND_COUNT = 4 };
+       CBWR_BRANCH = 1, CBWR_ALL = ~0, CBWR_BRANCH_OFF = 1, CBWR_AUTO = 2, CBWR_COMPATIBLE = 3,
+       BACKEND_COUNT = 4 };
+enum { Q_MAX_THREADS = 0, Q_DOMAIN_THREADS = 1, Q_DYNAMIC = 2, Q_VERSION = 3, Q_CBWR = 4 };
+struct query { const char *name; void *fn; char provider[PATH_MAX]; int ambiguous; char perms[5]; };
 /* Fortran BLAS/LAPACK entry points of the measured kernels: GEMM and dot
  * (BLAS), QR and Cholesky factorisation (LAPACK). Their owning objects are
  * recorded from the qualified provider and from the global scope. */
@@ -34,7 +51,7 @@ typedef int (*mkl_scalar_query)(void);
 typedef int (*mkl_domain_query)(int);
 typedef int (*mkl_cbwr_query)(int);
 typedef void (*mkl_version_query)(char *, int);
-struct probe { FILE *out; const char *root; struct query q[QUERY_COUNT]; };
+struct probe { FILE *out; const char *root; struct query q[QUERY_COUNT]; int noload; };
 
 static int inside_root(const char *path, const char *root) {
     size_t n = strlen(root);
@@ -130,13 +147,14 @@ static int same_file(const struct stat *a, const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size &&
         a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec;
 }
-static void provider_digest(FILE *out, const char *phase, const char *path) {
+/* Returns 1 and prints a digest row, or 0 and prints digest_unavailable. */
+static int provider_digest(FILE *out, const char *phase, const char *path) {
     struct stat named, opened, after;
     char hex[65]={0};
     int fd=open(path,O_RDONLY|O_CLOEXEC);
     if (fd<0 || stat(path,&named)!=0 || fstat(fd,&opened)!=0 || !S_ISREG(opened.st_mode) || !same_file(&named,&opened)) {
         if (fd>=0) close(fd);
-        fprintf(out,"digest_unavailable\t%s\t%s\n",phase,path); return;
+        fprintf(out,"digest_unavailable\t%s\t%s\n",phase,path); return 0;
     }
     struct sha256 s; sha_init(&s);
     static unsigned char buffer[1<<20];
@@ -148,9 +166,10 @@ static void provider_digest(FILE *out, const char *phase, const char *path) {
     if (fstat(fd,&after)!=0 || !same_file(&opened,&after) || stat(path,&after)!=0 || !same_file(&opened,&after) ||
         total!=(unsigned long long)opened.st_size) failed=1;
     close(fd);
-    if (failed) { fprintf(out,"digest_unavailable\t%s\t%s\n",phase,path); return; }
+    if (failed) { fprintf(out,"digest_unavailable\t%s\t%s\n",phase,path); return 0; }
     sha_final(&s,hex);
     fprintf(out,"digest\t%s\t%s\t%s\t%llu\n",phase,path,hex,total);
+    return 1;
 }
 
 static int loaded(struct dl_phdr_info *info, size_t size, void *data) {
@@ -161,7 +180,7 @@ static int loaded(struct dl_phdr_info *info, size_t size, void *data) {
         !realpath(info->dlpi_name, path) || !eligible(path, p->root)) return 0;
     identity(p->out, path);
     void *h = dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD);
-    if (!h) { fprintf(p->out, "noload_unavailable\t%s\n", path); return 0; }
+    if (!h) { p->noload = 1; fprintf(p->out, "noload_unavailable\t%s\n", path); return 0; }
     for (int i = 0; i < QUERY_COUNT; ++i) {
         struct query *q = &p->q[i];
         void *fn = dlsym(h, q->name);
@@ -206,10 +225,23 @@ static void backends(FILE *out, const char *provider) {
     if (h) dlclose(h);
 }
 
+/* MKL_CBWR_Get read raw, as a record only: whenever exactly one eligible, mapped,
+ * executable provider defines it, even if the rest of the provider set fails. The
+ * validator never lets these rows qualify a phase. A library that could not be
+ * searched (noload) may hide a second definition, so nothing is read then. */
+static void cbwr_records(FILE *out, const struct probe *p) {
+    const struct query *q = &p->q[Q_CBWR];
+    if (p->noload || !q->fn || q->ambiguous || !mapped_identity(q->fn,q->provider,NULL)) return;
+    fprintf(out,"unqualified_record\t%s:BRANCH\t%d\t%s\n",q->name,
+        ((mkl_cbwr_query)q->fn)(CBWR_BRANCH),q->provider);
+    fprintf(out,"unqualified_record\t%s:ALL\t%d\t%s\n",q->name,
+        ((mkl_cbwr_query)q->fn)(CBWR_ALL),q->provider);
+}
+
 static void run_probe(FILE *out, const char *root) {
     struct probe p = { .out=out, .root=root,
-        .q={{.name="MKL_Get_Max_Threads"}, {.name="MKL_Domain_Get_Max_Threads"},
-            {.name="MKL_Get_Dynamic"}, {.name="MKL_Get_Version_String"},
+        .q={{.name="mkl_serv_get_max_threads"}, {.name="mkl_serv_domain_get_max_threads"},
+            {.name="mkl_serv_get_dynamic"}, {.name="MKL_Get_Version_String"},
             {.name="MKL_CBWR_Get"}} };
     fprintf(out,"header\tmkl_service.h\t02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7\n");
     fprintf(out,"header\tmkl_types.h\t0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4\n");
@@ -217,10 +249,15 @@ static void run_probe(FILE *out, const char *root) {
     fprintf(out,"constant\tMKL_DOMAIN_LAPACK\t%d\tmkl_types.h:123\n",DOMAIN_LAPACK);
     fprintf(out,"constant\tMKL_CBWR_BRANCH\t%d\tmkl_types.h:128\n",CBWR_BRANCH);
     fprintf(out,"constant\tMKL_CBWR_ALL\t%d\tmkl_types.h:129\n",CBWR_ALL);
+    fprintf(out,"constant\tMKL_CBWR_BRANCH_OFF\t%d\tmkl_types.h:137\n",CBWR_BRANCH_OFF);
+    fprintf(out,"constant\tMKL_CBWR_AUTO\t%d\tmkl_types.h:138\n",CBWR_AUTO);
+    fprintf(out,"constant\tMKL_CBWR_COMPATIBLE\t%d\tmkl_types.h:139\n",CBWR_COMPATIBLE);
     env_value(out,"MKL_NUM_THREADS"); env_value(out,"OMP_NUM_THREADS");
     env_value(out,"MKL_CBWR"); env_value(out,"MKL_VERBOSE");
     dl_iterate_phdr(loaded, &p);
-    int qualified = 1;
+    /* A library that could not be re-opened without loading was never searched:
+     * the provider set is incomplete, so no getter may be called (noload). */
+    int qualified = !p.noload;
     for (int i=0; i<QUERY_COUNT; ++i) {
         struct query *q=&p.q[i];
         if (!q->fn || q->ambiguous || !mapped_identity(q->fn,q->provider,q->perms) ||
@@ -228,10 +265,11 @@ static void run_probe(FILE *out, const char *root) {
     }
     fprintf(out,"provider_precheck\t%s\n",qualified?"same_mapped_provider":"unqualified");
     if (!qualified) {
+        cbwr_records(out,&p);
         for (int i=0; i<QUERY_COUNT; ++i) {
             struct query *q=&p.q[i];
             fprintf(out,"query_unavailable\t%s\t%s\n",q->name,
-                q->ambiguous?"ambiguous":!q->fn?"missing":"provider_set_unqualified");
+                p.noload?"noload_unavailable":q->ambiguous?"ambiguous":!q->fn?"missing":"provider_set_unqualified");
         }
         return;
     }
@@ -239,18 +277,15 @@ static void run_probe(FILE *out, const char *root) {
     if (stat(p.q[0].provider,&before) != 0) return;
     for (int i=0; i<QUERY_COUNT; ++i)
         fprintf(out,"symbol\tprecheck\t%s\t%s\t%s\n",p.q[i].name,p.q[i].provider,p.q[i].perms);
-    provider_digest(out,"precheck",p.q[0].provider);
+    /* No getter is called unless the provider's bytes were hashed in process. */
+    if (!provider_digest(out,"precheck",p.q[0].provider)) { cbwr_records(out,&p); return; }
     identity(out,p.q[0].provider);
     for (int i=0; i<QUERY_COUNT; ++i) {
         struct query *q=&p.q[i];
-        if (!q->fn || q->ambiguous) {
-            fprintf(out,"query_unavailable\t%s\t%s\n",q->name,q->ambiguous?"ambiguous":"missing");
-            continue;
-        }
         identity(out,q->provider);
-        /* Exact case-sensitive C API names are required. Lowercase exports can
-         * use the Fortran pointer ABI even when C headers define lowercase macros. */
-        if (i == 3) {
+        /* Exact case-sensitive C API names are required, and only the spellings that
+         * the inventory lists for the provider. All of them are getters. */
+        if (i == Q_VERSION) {
             char version[512] = {0};
             ((mkl_version_query)q->fn)(version, (int)sizeof(version));
             version[sizeof(version)-1] = '\0';
@@ -258,22 +293,20 @@ static void run_probe(FILE *out, const char *root) {
                 if (*c < 32 || *c > 126) *c = ' ';
             }
             fprintf(out,"query\t%s\t%s\t%s\n",q->name,version,q->provider);
-        } else if (i == 4) {
+        } else if (i == Q_CBWR) {
             /* Effective CBWR read back from the same loaded provider; getter only. */
             fprintf(out,"query\t%s:BRANCH\t%d\t%s\n",q->name,
                 ((mkl_cbwr_query)q->fn)(CBWR_BRANCH),q->provider);
             fprintf(out,"query\t%s:ALL\t%d\t%s\n",q->name,
                 ((mkl_cbwr_query)q->fn)(CBWR_ALL),q->provider);
+        } else if (i == Q_DOMAIN_THREADS) {
+            fprintf(out,"query\t%s:BLAS\t%d\t%s\n",q->name,
+                ((mkl_domain_query)q->fn)(DOMAIN_BLAS),q->provider);
+            fprintf(out,"query\t%s:LAPACK\t%d\t%s\n",q->name,
+                ((mkl_domain_query)q->fn)(DOMAIN_LAPACK),q->provider);
         } else {
-            if (i == 1) {
-                fprintf(out,"query\t%s:BLAS\t%d\t%s\n",q->name,
-                    ((mkl_domain_query)q->fn)(DOMAIN_BLAS),q->provider);
-                fprintf(out,"query\t%s:LAPACK\t%d\t%s\n",q->name,
-                    ((mkl_domain_query)q->fn)(DOMAIN_LAPACK),q->provider);
-            } else {
-                fprintf(out,"query\t%s\t%d\t%s\n",q->name,
-                    ((mkl_scalar_query)q->fn)(),q->provider);
-            }
+            fprintf(out,"query\t%s\t%d\t%s\n",q->name,
+                ((mkl_scalar_query)q->fn)(),q->provider);
         }
     }
     identity(out,p.q[0].provider);
@@ -284,12 +317,13 @@ static void run_probe(FILE *out, const char *root) {
         if (!mapped_identity(p.q[i].fn,p.q[i].provider,perms)) qualified=0;
         else fprintf(out,"symbol\tpostcheck\t%s\t%s\t%s\n",p.q[i].name,p.q[i].provider,perms);
     }
-    provider_digest(out,"postcheck",p.q[0].provider);
+    if (!provider_digest(out,"postcheck",p.q[0].provider)) qualified=0;
     fprintf(out,"provider_postcheck\t%s\n",qualified?"same_mapped_provider":"unqualified");
     backends(out,p.q[0].provider);
     env_value(out,"MKL_NUM_THREADS");
 }
 
+#ifndef CPM_PREFLIGHT
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
     (void)plhs;
     if (nlhs || nrhs != 2 || !mxIsChar(prhs[0]) || !mxIsChar(prhs[1]))
@@ -303,3 +337,26 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
     run_probe(out,resolved);
     fclose(out); mxFree(root); mxFree(log);
 }
+#else
+/* No-MATLAB ABI preflight (compiled with -DCPM_PREFLIGHT): the same run_probe code, in a standalone
+ * process that dlopens MATLAB's own mkl.so (argv[2], inside the MATLAB root argv[1]) and writes the
+ * two phase files argv[3] (before) and argv[4] (after), in the format of the MEX probe. The process
+ * environment is exactly what the caller set; nothing is set or changed here. A load failure is
+ * exit 3, a crash is the signal; the caller refuses the job either way before MATLAB starts. */
+int main(int argc, char **argv) {
+    char root[PATH_MAX], provider[PATH_MAX];
+    if (argc != 5 || !realpath(argv[1], root) || !realpath(argv[2], provider)) {
+        fprintf(stderr, "usage: mkl_preflight MATLAB_ROOT PROVIDER BEFORE_LOG AFTER_LOG\n"); return 2;
+    }
+    void *handle = dlopen(provider, RTLD_LAZY | RTLD_LOCAL); /* lazy binding, as a plain dlopen by an application */
+    if (!handle) { fprintf(stderr, "dlopen_failed\t%s\t%s\n", provider, dlerror()); return 3; }
+    printf("dlopen_ok\t%s\n", provider);
+    for (int phase = 0; phase < 2; ++phase) {
+        FILE *out = fopen(argv[3 + phase], "w");
+        if (!out) { fprintf(stderr, "cannot open %s\n", argv[3 + phase]); return 4; }
+        run_probe(out, root);
+        if (fclose(out) != 0) return 4;
+    }
+    return 0;
+}
+#endif

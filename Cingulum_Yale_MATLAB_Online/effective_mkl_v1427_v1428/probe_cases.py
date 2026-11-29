@@ -2,26 +2,38 @@
 
 build() returns {name: (before_rows, after_rows, expected, job_profile)}. A row
 list of None means the phase file is absent. expected is True (qualified, OWNS_ALL,
-profile match), False (provider evidence unqualified), "profile" (qualified,
-profile mismatch), "backend-unproven" (qualified, profile match, backend
-unproven), or a profile label: "unset", "AUTO", "empty" (all qualified with a
-profile mismatch) and "default-match". job_profile is the job's MKL_CBWR (None
-when unset).
+effective profile match), False (provider evidence unqualified), "profile"
+(qualified, profile mismatch), "backend-unproven" (qualified, profile match,
+backend unproven), or a job-label case: "unset" (job MKL_CBWR unset, a match:
+the effective mode is judged, not the label), "AUTO" and "empty" (unsupported
+job labels, qualified with a profile mismatch). job_profile is the job's
+MKL_CBWR (None when unset).
+
+The fixtures describe the pinned genuine build: provider bin/glnxa64/mkl.so,
+the oneMKL 2025.3 build 20251007 version string, internal mkl_serv_* thread
+getters and MKL_CBWR_Get reporting AUTO (2). The test supplies the mock
+provider's own digest and size as the pinned ones.
 """
 import pathlib
 
-NAMES = ("MKL_Get_Max_Threads", "MKL_Domain_Get_Max_Threads", "MKL_Get_Dynamic",
+NAMES = ("mkl_serv_get_max_threads", "mkl_serv_domain_get_max_threads", "mkl_serv_get_dynamic",
          "MKL_Get_Version_String", "MKL_CBWR_Get")
+VERSION = ("Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 "
+           "for Intel(R) 64 architecture applications")
 BACKEND = ("dgemm_", "ddot_", "dgeqrf_", "dpotrf_")
 PINS = ["header\tmkl_service.h\t02ff230034b626727576886decbdce2a01b76728e59b9d708e884d5bd153e2c7",
         "header\tmkl_types.h\t0039030497854ba329fe20f6a89bef50c9ab3901f44a1aaef39fbc842a1a0cc4",
         "constant\tMKL_DOMAIN_BLAS\t1\tmkl_types.h:119", "constant\tMKL_DOMAIN_LAPACK\t5\tmkl_types.h:123",
-        "constant\tMKL_CBWR_BRANCH\t1\tmkl_types.h:128", "constant\tMKL_CBWR_ALL\t-1\tmkl_types.h:129"]
+        "constant\tMKL_CBWR_BRANCH\t1\tmkl_types.h:128", "constant\tMKL_CBWR_ALL\t-1\tmkl_types.h:129",
+        "constant\tMKL_CBWR_BRANCH_OFF\t1\tmkl_types.h:137", "constant\tMKL_CBWR_AUTO\t2\tmkl_types.h:138",
+        "constant\tMKL_CBWR_COMPATIBLE\t3\tmkl_types.h:139"]
 
 
 # Cases whose only defect is against the files on disk: they pass the shared
 # structural validator and only hash_loaded.post_run() can refuse them.
 # Each maps to hash_loaded's exact provider_qualification_error.txt.
+# The in-process digests equal the pinned digest here, so that case alone also
+# needs the provider's bytes flipped in place (same size) before the run.
 POST_RUN_ONLY = {
     "both phases: in-process digests agree but differ from post-run":
         "PostRunError: ValueError: post-run provider digest differs from in-process digest\n",
@@ -43,13 +55,13 @@ def build(provider, other, outside, root, identity, digest):
             library,
             "provider_precheck\tsame_mapped_provider",
             library,
-            f"query\tMKL_Get_Max_Threads\t1\t{path}",
-            f"query\tMKL_Domain_Get_Max_Threads:BLAS\t1\t{path}",
-            f"query\tMKL_Domain_Get_Max_Threads:LAPACK\t1\t{path}",
-            f"query\tMKL_Get_Dynamic\t0\t{path}",
-            f"query\tMKL_Get_Version_String\tSynthetic C ABI MKL\t{path}",
-            f"query\tMKL_CBWR_Get:BRANCH\t3\t{path}",
-            f"query\tMKL_CBWR_Get:ALL\t3\t{path}",
+            f"query\tmkl_serv_get_max_threads\t1\t{path}",
+            f"query\tmkl_serv_domain_get_max_threads:BLAS\t1\t{path}",
+            f"query\tmkl_serv_domain_get_max_threads:LAPACK\t1\t{path}",
+            f"query\tmkl_serv_get_dynamic\t1\t{path}",
+            f"query\tMKL_Get_Version_String\t{VERSION}\t{path}",
+            f"query\tMKL_CBWR_Get:BRANCH\t2\t{path}",
+            f"query\tMKL_CBWR_Get:ALL\t2\t{path}",
             library,
             "provider_postcheck\tsame_mapped_provider",
         ]
@@ -78,7 +90,8 @@ def build(provider, other, outside, root, identity, digest):
         return result
 
     good = fixture(provider)
-    default = [row.replace("\t3\t", "\t1\t") if "MKL_CBWR_Get" in row else row for row in good]
+    branch_off = [row.replace("\t2\t", "\t1\t") if "MKL_CBWR_Get" in row else row for row in good]
+    compatible = [row.replace("\t2\t", "\t3\t") if "MKL_CBWR_Get" in row else row for row in good]
 
     def replace(index, value):
         result = good.copy()
@@ -87,21 +100,21 @@ def build(provider, other, outside, root, identity, digest):
 
     cases = {
         "good": (good, True),
-        "missing provider column": (replace(6, "query\tMKL_Get_Dynamic\t0"), False),
+        "missing provider column": (replace(6, "query\tmkl_serv_get_dynamic\t1"), False),
         "all phase identity missing": ([r for r in good if not r.startswith("library\t")], False),
         "invalid global limit": (replace(3, good[3].replace("\t1\t", "\tnonsense\t")), False),
         "zero BLAS limit": (replace(4, good[4].replace("\t1\t", "\t0\t")), False),
         "negative LAPACK limit": (replace(5, good[5].replace("\t1\t", "\t-2\t")), False),
         "overflow C int": (replace(3, good[3].replace("\t1\t", "\t2147483648\t")), False),
         "noninteger thread limit": (replace(3, good[3].replace("\t1\t", "\t1.0\t")), False),
-        "invalid dynamic flag": (replace(6, good[6].replace("\t0\t", "\t2\t")), False),
-        "dynamic flag 17": (replace(6, good[6].replace("\t0\t", "\t17\t")), False),
-        "empty version": (replace(7, good[7].replace("Synthetic C ABI MKL", "")), False),
-        "blank version": (replace(7, good[7].replace("Synthetic C ABI MKL", "  ")), False),
+        "invalid dynamic flag": (replace(6, good[6].replace("\t1\t", "\t2\t")), False),
+        "dynamic flag 17": (replace(6, good[6].replace("\t1\t", "\t17\t")), False),
+        "empty version": (replace(7, good[7].replace(VERSION, "")), False),
+        "blank version": (replace(7, good[7].replace(VERSION, "  ")), False),
         "extra query column": (replace(6, good[6] + "\textra"), False),
         "duplicate query": (replace(6, good[3]), False),
         "missing query": (good[:6] + good[7:], False),
-        "unavailable query": (good + ["query_unavailable\tMKL_Get_Dynamic\tmissing"], False),
+        "unavailable query": (good + ["query_unavailable\tmkl_serv_get_dynamic\tmissing"], False),
         "unqualified postcheck": (replace(11, "provider_postcheck\tunqualified"), False),
         "duplicate check": (good + [good[11]], False),
         "query outside checks": (good[:1] + [good[3], good[1], good[2]] + good[4:], False),
@@ -118,26 +131,29 @@ def build(provider, other, outside, root, identity, digest):
         "missing CBWR branch": (good[:8] + good[9:], False),
         "missing CBWR all": (good[:9] + good[10:], False),
         "duplicate CBWR branch": (replace(9, good[8]), False),
-        "noninteger CBWR": (replace(8, good[8].replace("\t3\t", "\tCOMPATIBLE\t")), False),
-        "overflow CBWR": (replace(8, good[8].replace("\t3\t", "\t2147483648\t")), False),
-        "leading zero CBWR": (replace(8, good[8].replace("\t3\t", "\t03\t")), False),
+        "noninteger CBWR": (replace(8, good[8].replace("\t2\t", "\tCOMPATIBLE\t")), False),
+        "overflow CBWR": (replace(8, good[8].replace("\t2\t", "\t2147483648\t")), False),
+        "leading zero CBWR": (replace(8, good[8].replace("\t2\t", "\t03\t")), False),
         "mixed CBWR provider": (replace(9, good[9].replace(str(provider), str(other))), False),
         "unavailable CBWR": (good + ["query_unavailable\tMKL_CBWR_Get\tmissing"], False),
-        "CBWR AUTO after": (replace(8, good[8].replace("\t3\t", "\t2\t")), "profile"),
-        "CBWR error code after": (replace(8, good[8].replace("\t3\t", "\t-2\t")), "profile"),
-        "CBWR strict all bits after": (replace(9, good[9].replace("\t3\t", "\t65539\t")), "profile"),
+        "CBWR COMPATIBLE after": (replace(8, good[8].replace("\t2\t", "\t3\t")), "profile"),
+        "CBWR branch off after": (replace(8, good[8].replace("\t2\t", "\t1\t")), "profile"),
+        "CBWR AVX2 all after": (replace(9, good[9].replace("\t2\t", "\t10\t")), "profile"),
+        "CBWR error code after": (replace(8, good[8].replace("\t2\t", "\t-2\t")), "profile"),
+        "CBWR AUTO with strict bit after": (replace(9, good[9].replace("\t2\t", "\t65538\t")), "profile"),
+        "dynamic flag changes after": (replace(6, good[6].replace("\t1\t", "\t0\t")), "dynamic"),
         "two global threads after": (replace(3, good[3].replace("\t1\t", "\t2\t")), "profile"),
         "two LAPACK threads after": (replace(5, good[5].replace("\t1\t", "\t2\t")), "profile"),
         "noncanonical query provider": (replace(6, good[6].replace(str(provider), str(root) + "/./libmkl.so")), False),
         "dot-dot query provider": (replace(6, good[6].replace(str(provider), str(root) + "/x/../libmkl.so")), False),
         "unknown external query provider": (replace(6, good[6].replace(str(provider), str(outside))), False),
         "missing phase": (None, False),
-        "unset job profile": (good, "unset"),
-        "unsupported job profile": (good, "AUTO"),
-        "empty job profile": (good, "empty"),
-        "default profile branch off": (default, "default-match"),
-        "default profile with compatible branch": (good, "unset"),
-        "compatible profile with branch off": (default, "profile"),
+        "unset job label, effective AUTO": (good, "unset"),
+        "unsupported job label AUTO": (good, "AUTO"),
+        "empty job label": (good, "empty"),
+        "COMPATIBLE label but effective branch off": (branch_off, "profile"),
+        "COMPATIBLE label but effective COMPATIBLE": (compatible, "profile"),
+        "unset label and effective branch off": (branch_off, "unset-profile"),
     }
     cases = {name: (wrap(rows), expected) for name, (rows, expected) in cases.items()}
     cases["different provider across phases"] = (wrap(fixture(other), other), False)
@@ -147,6 +163,14 @@ def build(provider, other, outside, root, identity, digest):
         cases[f"both phases: {label} provider path throughout"] = (wrap(fixture(provider, alias), alias=alias), False)
     cases["both phases: identity disagrees with the file on disk"] = (wrap(fixture(provider, shift=(0, 1, 0))), False)
     wrapped = wrap(good)
+
+    def unqualified(path, branch, every, record_path=None):
+        """A phase whose precheck failed: raw CBWR reads are still recorded."""
+        record_path = record_path or str(path)
+        return ["provider_precheck\tunqualified",
+                f"unqualified_record\tMKL_CBWR_Get:BRANCH\t{branch}\t{record_path}",
+                f"unqualified_record\tMKL_CBWR_Get:ALL\t{every}\t{record_path}"] + [
+                f"query_unavailable\t{name}\tprovider_set_unqualified" for name in NAMES]
 
     def edit(old, new):
         rows = wrapped.copy()
@@ -158,6 +182,7 @@ def build(provider, other, outside, root, identity, digest):
     symbol = f"symbol\tprecheck\tMKL_CBWR_Get\t{provider}\tr-xp"
     post_digest = [r for r in wrapped if r.startswith("digest\tpostcheck")][0]
     first_query = [r for r in wrapped if r.startswith("query\t")][0]
+    first_version = [r for r in wrapped if r.startswith("query\tMKL_Get_Version_String")][0]
     cases.update({
         "missing header pin": (without("header\tmkl_types.h"), False),
         "wrong header pin": (edit(PINS[0], PINS[0][:-1] + "8"), False),
@@ -203,21 +228,45 @@ def build(provider, other, outside, root, identity, digest):
             (wrap(good, provider, glob={"dgeqrf_": (other, "r-xp")}), "backend-unproven"),
         "both phases: global BLAS resolves to the provider":
             (wrap(good, provider, glob={"dgemm_": (provider, "r-xp")}), True),
-        "both phases: in-process digests agree but differ from post-run":
+        "both phases: in-process digests agree but differ from post-run": (wrapped, False),
+        "both phases: in-process digests agree but are not the pinned build":
             ([r if not r.startswith("digest\t") else r.replace(r.split("\t")[3], "1" * 64)
               for r in wrapped], False),
+        "version string of another build": (edit(first_version, first_version.replace(
+            "Version 2025.3-Product Build 20251007", "Version 2026.0-Product Build 20260401")), False),
+        "version string without a build": (edit(first_version, first_version.replace(VERSION, "synthetic")), False),
+        "version string with the build in another word order": (edit(first_version, first_version.replace(
+            VERSION, "Build 20251007 Version 2025.3-Product")), False),
+        "both phases: provider is another library": (wrap(fixture(other), other), False),
+        "both phases: provider under a pinned-looking directory but another name": (
+            wrap(fixture(provider, str(pathlib.PurePosixPath(provider).with_name("mkl.so.bak")),),
+                 alias=str(pathlib.PurePosixPath(provider).with_name("mkl.so.bak"))), False),
+        "both phases: unqualified with raw CBWR records": (
+            wrap(unqualified(provider, 2, 2)), False),
+        "unqualified phase with raw CBWR records, non-AUTO": (
+            wrap(unqualified(provider, 3, 1)), False),
+        "unqualified phase with a malformed raw CBWR record": (
+            wrap(unqualified(provider, "x", 2)), False),
+        "unqualified phase with a duplicate raw CBWR record": (
+            wrap(unqualified(provider, 2, 2) + [f"unqualified_record\tMKL_CBWR_Get:ALL\t2\t{provider}"]), False),
+        "unqualified phase with a raw CBWR record outside the root": (
+            wrap(unqualified(provider, 2, 2, str(outside))), False),
+        "raw CBWR record inside a qualified phase": (
+            wrapped[:-8] + [f"unqualified_record\tMKL_CBWR_Get:ALL\t2\t{provider}"] + wrapped[-8:], False),
+        "raw record for another name": (
+            wrap(unqualified(provider, 2, 2) + [f"unqualified_record\tmkl_serv_get_dynamic\t1\t{provider}"]), False),
         "both phases: native_getenv record": (wrapped + ["native_getenv\tMKL_NUM_THREADS\t1"], True),
     })
     result = {}
     for name, (after, expected) in cases.items():
-        before = wrap(default if expected == "default-match" else good)
+        before = wrap(good)
         if name.startswith("both phases: "):
             before = after
         if name.startswith("before only: "):
             before, after = after, wrapped
         if name == "other library identity differs across phases":
             before = wrapped + [record(other)]
-        profile = {"unset": None, "default-match": None, "AUTO": "AUTO", "empty": ""}.get(expected, "COMPATIBLE")
+        profile = {"unset": None, "unset-profile": None, "AUTO": "AUTO", "empty": ""}.get(expected, "COMPATIBLE")
         result[name] = (before, after, expected, profile)
     return result
 
