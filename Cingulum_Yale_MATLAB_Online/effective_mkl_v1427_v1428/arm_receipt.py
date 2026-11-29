@@ -39,7 +39,22 @@ QUALIFIED, UNQUALIFIED = hl.QUALIFIED, hl.UNQUALIFIED
 UNQUALIFIED_PROFILE = hl.PROFILE_MISMATCH + ": provider evidence unqualified"
 UNQUALIFIED_BACKEND = hl.BACKEND_UNPROVEN + ": provider evidence unqualified"
 HASH_SCOPE = "POST_RUN_FILE_BYTES_ONLY; mapped identity observed in MATLAB"
-POST_RUN_REFUSAL = re.compile(r"PostRunError: [^\n]+\n")
+UNQUALIFIED_FIELDS = {"provider": UNQUALIFIED, "effective_profile": UNQUALIFIED_PROFILE,
+                      "backend_ownership": UNQUALIFIED_BACKEND}
+POST_RUN_REFUSAL = re.compile(r"PostRunError: [^\r\n]+\n")
+
+
+def read_exact(path):
+    """A summary file's bytes as written: strict UTF-8, no newline translation
+    (Path.read_text folds CRLF and CR into LF; D3 29 Nov)."""
+    return path.read_bytes().decode("utf-8")
+
+
+def exact_lines(data, name):
+    """LF-terminated lines of MATLAB-written bytes; no CR, no other separators."""
+    text = data.decode("utf-8")
+    require(text.endswith("\n") and "\r" not in text, f"malformed line stream: {name}")
+    return text[:-1].split("\n")
 
 
 def recompute(out, root=hl.MATLAB_ROOT, profile=CONTROLS["MKL_CBWR"]):
@@ -53,8 +68,9 @@ def recompute(out, root=hl.MATLAB_ROOT, profile=CONTROLS["MKL_CBWR"]):
 
 
 def check_query_summaries(out, raw):
-    """Bind every summary file to the raw phases; returns the receipt fields."""
-    text = {f: (out/f).read_text() for f in PROVIDER_FILES[2:]}
+    """Bind every summary file's exact bytes to the raw phases; returns the receipt
+    fields, built from the validated values (the files are not read again)."""
+    text = {f: read_exact(out/f) for f in PROVIDER_FILES[2:]}
     status, error = text["provider_qualification.txt"], text["provider_qualification_error.txt"]
     require(text["loaded_library_hash_scope.txt"] == HASH_SCOPE + "\n", "library hash scope")
     require(status in (QUALIFIED + "\n", UNQUALIFIED + "\n"), "invalid query provider status")
@@ -64,16 +80,18 @@ def check_query_summaries(out, raw):
     if raw["provider"] == UNQUALIFIED:
         require(status == UNQUALIFIED + "\n" and error == raw["error"] and unqualified,
                 "summaries contradict the raw phases' rejection")
-        return {"provider_reason": raw["error"].strip()}
+        return dict(UNQUALIFIED_FIELDS, provider_reason=raw["error"][:-1])
     if status == UNQUALIFIED + "\n":
         require(POST_RUN_REFUSAL.fullmatch(error) is not None and unqualified,
                 "summaries claim more than the unqualified raw phases")
-        return {"provider_reason": "hash_loaded post-run: " + error.strip()}
+        return dict(UNQUALIFIED_FIELDS, provider_reason="hash_loaded post-run: " + error[:-1])
     require(error == "", "provider error with qualified raw phases")
     require(text["effective_profile.txt"] == raw["profile"], "effective profile summary contradicts the raw phases")
     require(text["backend_ownership.txt"] == raw["backend"], "backend ownership summary contradicts the raw phases")
     hl.check_hash_listing(text["loaded_library_hashes.tsv"], raw["evidence"])
-    return {"provider_path": raw["evidence"]["provider"], "provider_sha256": raw["evidence"]["digest"]}
+    return {"provider": QUALIFIED, "effective_profile": raw["profile"][:-1],
+            "backend_ownership": raw["backend"][:-1],
+            "provider_path": raw["evidence"]["provider"], "provider_sha256": raw["evidence"]["digest"]}
 
 
 def read_words(path, count):
@@ -143,7 +161,7 @@ def receipt(out, arm, job_log=None):
               "provider": "UNQUALIFIED", "effective_profile": "UNQUALIFIED",
               "backend_ownership": "UNQUALIFIED", "job_log": {"status": "AWAITING_AUTHENTICATED_JOB_LOG"}}
     try:
-        lines = (out/"entry.txt").read_text().splitlines()
+        lines = exact_lines((out/"entry.txt").read_bytes(), "entry.txt")
         require(lines.count(f"arm={arm}") == 1 and sum(l.startswith("arm=") for l in lines) == 1,
                 "wrong or duplicate arm")
         for value in ("MATLAB function entered", f"version={VERSION}",
@@ -189,7 +207,7 @@ def receipt(out, arm, job_log=None):
             maps = (out/f"maps-{stage}.txt").read_bytes()
             require(bool(maps), f"{stage}: empty MATLAB maps")
             mappings = []
-            for line in maps.decode().splitlines():
+            for line in exact_lines(maps, f"maps-{stage}.txt"):
                 fields = line.split(maxsplit=5)
                 require(len(fields) == 6 and re.fullmatch(r"[0-9a-f]+-[0-9a-f]+", fields[0])
                         and re.fullmatch(r"[0-9a-f]+:[0-9a-f]+", fields[3])
@@ -210,12 +228,6 @@ def receipt(out, arm, job_log=None):
             require(all((out/f).is_file() for f in PROVIDER_FILES), "missing query provider receipt")
             raw = recompute(out)
             result.update(check_query_summaries(out, raw))
-            provider = (out/"provider_qualification.txt").read_text()
-            profile = (out/"effective_profile.txt").read_text()
-            backend = (out/"backend_ownership.txt").read_text()
-            result["provider"] = provider.strip()
-            result["effective_profile"] = profile.strip()
-            result["backend_ownership"] = backend.strip()
         else:
             require(not any((out/f).exists() for f in PROVIDER_FILES), "unexpected provider evidence")
             result["provider"] = "NOT_APPLICABLE_NO_QUERY"
