@@ -187,6 +187,29 @@ mapped provider and all fail-closed in hash_loaded.py:
   reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
   of those cases through a full receipt in both phases.
 
+Strict startup controls, audited against the rulings of 29 Nov 2026 (second dispatch repair):
+run 46266477832 (step (b), NOT_PASS) failed all six scored arm gates as STARTUP_CONTROLS_FAIL because
+arm_receipt.py still required MATLAB's own getenv('MKL_NUM_THREADS') to be 1 at every stage. Genuine
+MATLAB R2026b clears that variable (<empty> in all 90 snapshots of the 15 MATLAB jobs), and the ruling
+had replaced that getenv by the in-process MKL thread getters. The old test suite modelled MATLAB as
+leaving it at 1 and even asserted that <empty> fails, so nothing caught it. Now each control, once:
+
+| control | judged? | why |
+|---|---|---|
+| launch environment MKL_NUM_THREADS=1, OMP_NUM_THREADS=1, MKL_CBWR=COMPATIBLE, each exactly once (/proc/self/environ at every stage) | yes | ruling (i): the process was launched as specified |
+| MATLAB getenv MKL_NUM_THREADS | **recorded only** | MATLAB clears it; the in-process getters (EFFECTIVE_PROFILE_MATCH) carry it |
+| MATLAB getenv OMP_NUM_THREADS = 1 | yes | observed 90/90; MATLAB leaves it, so a change is an anomaly in the shared launch |
+| MATLAB getenv MKL_CBWR = COMPATIBLE | yes | observed 90/90, the job label; the effective mode is judged separately in-process |
+| maxNumCompThreads() = 1 at every stage | yes | observed 90/90; -singleCompThread consequence; MKL_VERBOSE NThr:1 stays the backup |
+| argv has one -singleCompThread and one -batch | yes | ruling (ii) |
+| MKL_VERBOSE: initial 1 only in the verbose arm, quiet arms empty or 0 | yes | arm definition |
+| everything else (markers, stages, warm-up order, maps, words, exact repeat) | yes | structure of the one diagnostic; unchanged |
+
+test_strict_startup_controls_audit kills each judged row in the first, a middle and the last stage, and
+test_genuine_matlab_entry_logs_match_the_strict_controls reads the real entry.txt of each arm from the run
+(real_run_46266477832/). test_replay_custody.py replays the 15 MATLAB jobs of that run, read-only, when
+CPM_REPLAY_EXTRACTED points at the custody; that run's verdict stays NOT_PASS and nothing is rescored.
+
 Earlier runs: their COMPATIBLE and DEFAULT labels (words unchanged, no frozen
 file edited) carry a written note in EARLIER_RUNS_NOTE.md: the effective mode in
 those runs was AUTO.
