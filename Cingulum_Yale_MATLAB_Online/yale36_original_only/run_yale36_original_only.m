@@ -2,48 +2,30 @@ function run_yale36_original_only(cbwr)
 % Capture genuine original Yale results as binary64 words for six public
 % synthetic scenarios and six unchanged original model entry points.
 % Capture the actual launcher and MATLAB entry environments before any Yale calls.
-assert(any(strcmp(cbwr,{'COMPATIBLE','DEFAULT'})), 'Unknown MKL compatibility mode');
-expected_cbwr = cbwr;
-if strcmp(cbwr,'DEFAULT'); expected_cbwr = ''; end
-% Effective branch from the pinned oneMKL mkl_types.h: MKL_CBWR_COMPATIBLE=3,
-% and MKL_CBWR_BRANCH_OFF=1 when MKL_CBWR is unset. MKL_CBWR_Get(MKL_CBWR_ALL)
-% must equal the same value, so a STRICT bit or AUTO fails.
-expected_branch = 3;
-if strcmp(cbwr,'DEFAULT'); expected_branch = 1; end
-root = fileparts(mfilename('fullpath'));
-keys = {'MKL_NUM_THREADS','OMP_NUM_THREADS','MKL_CBWR'};
-expected = {'1','1',expected_cbwr};
-% Linux procfs exposes the initial process environment, while getenv reads
-% the current environment. Preserve only the three numerical controls.
-fid = fopen('/proc/self/environ','rb');
-assert(fid >= 0, 'Initial process environment unavailable');
-initial = char(fread(fid,Inf,'*uint8').');
-fclose(fid);
-entries = strsplit(initial,char(0));
-launch = cell(1,numel(keys));
-current = cell(1,numel(keys));
-for j = 1:numel(keys)
-    prefix = [keys{j},'='];
-    matches = entries(startsWith(entries,prefix));
-    assert(numel(matches) <= 1, 'Duplicate initial environment variable');
-    launch{j} = '';
-    if ~isempty(matches); launch{j} = matches{1}(numel(prefix)+1:end); end
-    current{j} = getenv(keys{j});
-end
+% Startup-route evidence comes first, before every other check (D3 review).
 % Count exact argument tokens from the actual MATLAB process, not the
 % workflow's requested options. Do not persist the raw command line.
+% Acquisition failures do not assert here: they become the census verdict
+% cmdline=UNREADABLE|MALFORMED|NO_EXECUTABLE, which is written before the
+% run stops. The only check that can precede the census is opening the
+% census file itself (the workflow creates out/ before MATLAB starts).
+root = fileparts(mfilename('fullpath'));
+cmdline_status = 'OK';
+argv = {};
 fid = fopen('/proc/self/cmdline','rb');
-assert(fid >= 0, 'MATLAB process command line unavailable');
-cmdline = fread(fid,Inf,'*uint8').';
-fclose(fid);
-assert(~isempty(cmdline) && cmdline(end)==0, 'Malformed MATLAB process command line');
-argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
-assert(~isempty(argv{1}), 'Missing MATLAB executable argument');
-argv = argv(2:end);
-% Full startup-token census (counts only, never raw tokens), written before
-% any assertion. Genuine run 46140403066 under the pinned helper 9450d17e
-% showed MATLAB receives -batch once and no -r/-nodesktop/-nosplash; the
-% helper's -r form seen with a stub is an alternate route and is rejected.
+if fid < 0
+    cmdline_status = 'UNREADABLE';
+else
+    cmdline = fread(fid,Inf,'*uint8').';
+    fclose(fid);
+    if isempty(cmdline) || cmdline(end) ~= 0
+        cmdline_status = 'MALFORMED';
+    else
+        argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
+        if isempty(argv{1}); cmdline_status = 'NO_EXECUTABLE'; end
+        argv = argv(2:end);
+    end
+end
 census_flags = {'-singleCompThread','-batch','-r','-nodesktop','-nosplash','-noAppIcon', ...
     '-nojvm','-nodisplay','-logfile','-sd','-useStartupFolderPref','-softwareopengl'};
 census_counts = zeros(1,numel(census_flags));
@@ -68,6 +50,9 @@ elseif isscalar(batch_at) && batch_at < numel(argv)
 end
 fid = fopen(fullfile(root,'out','argv_census.tsv'),'w');
 assert(fid >= 0, 'Cannot record MATLAB argv census');
+fprintf(fid,'cmdline\t%s\n',cmdline_status);
+if ~strcmp(cmdline_status,'OK'); fclose(fid); end
+assert(strcmp(cmdline_status,'OK'), 'MATLAB process command line %s', cmdline_status);
 fprintf(fid,'argc\t%d\n',numel(argv)+1);
 for j = 1:numel(census_flags)
     fprintf(fid,'flag\t%s\t%d\n',census_flags{j},census_counts(j));
@@ -75,6 +60,33 @@ end
 fprintf(fid,'other\t%d\n',other_count);
 fprintf(fid,'batch_command\t%s\n',batch_command);
 fclose(fid);
+assert(any(strcmp(cbwr,{'COMPATIBLE','DEFAULT'})), 'Unknown MKL compatibility mode');
+expected_cbwr = cbwr;
+if strcmp(cbwr,'DEFAULT'); expected_cbwr = ''; end
+% Effective branch from the pinned oneMKL mkl_types.h: MKL_CBWR_COMPATIBLE=3,
+% and MKL_CBWR_BRANCH_OFF=1 when MKL_CBWR is unset. MKL_CBWR_Get(MKL_CBWR_ALL)
+% must equal the same value, so a STRICT bit or AUTO fails.
+expected_branch = 3;
+if strcmp(cbwr,'DEFAULT'); expected_branch = 1; end
+keys = {'MKL_NUM_THREADS','OMP_NUM_THREADS','MKL_CBWR'};
+expected = {'1','1',expected_cbwr};
+% Linux procfs exposes the initial process environment, while getenv reads
+% the current environment. Preserve only the three numerical controls.
+fid = fopen('/proc/self/environ','rb');
+assert(fid >= 0, 'Initial process environment unavailable');
+initial = char(fread(fid,Inf,'*uint8').');
+fclose(fid);
+entries = strsplit(initial,char(0));
+launch = cell(1,numel(keys));
+current = cell(1,numel(keys));
+for j = 1:numel(keys)
+    prefix = [keys{j},'='];
+    matches = entries(startsWith(entries,prefix));
+    assert(numel(matches) <= 1, 'Duplicate initial environment variable');
+    launch{j} = '';
+    if ~isempty(matches); launch{j} = matches{1}(numel(prefix)+1:end); end
+    current{j} = getenv(keys{j});
+end
 threads = maxNumCompThreads;
 fid = fopen(fullfile(root,'out','original_cpu.txt'),'a');
 assert(fid >= 0, 'Cannot record MATLAB entry environment');
