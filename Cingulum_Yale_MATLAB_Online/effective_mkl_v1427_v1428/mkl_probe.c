@@ -10,7 +10,9 @@
 #include <sys/sysmacros.h>
 #include <stdint.h>
 #include <unistd.h>
+#ifndef CPM_PREFLIGHT
 #include "mex.h"
+#endif
 
 /* Inspect loaded objects only. RTLD_NOLOAD is required; no setters, no MKL link.
  *
@@ -321,6 +323,7 @@ static void run_probe(FILE *out, const char *root) {
     env_value(out,"MKL_NUM_THREADS");
 }
 
+#ifndef CPM_PREFLIGHT
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
     (void)plhs;
     if (nlhs || nrhs != 2 || !mxIsChar(prhs[0]) || !mxIsChar(prhs[1]))
@@ -334,3 +337,26 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
     run_probe(out,resolved);
     fclose(out); mxFree(root); mxFree(log);
 }
+#else
+/* No-MATLAB ABI preflight (compiled with -DCPM_PREFLIGHT): the same run_probe code, in a standalone
+ * process that dlopens MATLAB's own mkl.so (argv[2], inside the MATLAB root argv[1]) and writes the
+ * two phase files argv[3] (before) and argv[4] (after), in the format of the MEX probe. The process
+ * environment is exactly what the caller set; nothing is set or changed here. A load failure is
+ * exit 3, a crash is the signal; the caller refuses the job either way before MATLAB starts. */
+int main(int argc, char **argv) {
+    char root[PATH_MAX], provider[PATH_MAX];
+    if (argc != 5 || !realpath(argv[1], root) || !realpath(argv[2], provider)) {
+        fprintf(stderr, "usage: mkl_preflight MATLAB_ROOT PROVIDER BEFORE_LOG AFTER_LOG\n"); return 2;
+    }
+    void *handle = dlopen(provider, RTLD_LAZY | RTLD_LOCAL); /* lazy binding, as a plain dlopen by an application */
+    if (!handle) { fprintf(stderr, "dlopen_failed\t%s\t%s\n", provider, dlerror()); return 3; }
+    printf("dlopen_ok\t%s\n", provider);
+    for (int phase = 0; phase < 2; ++phase) {
+        FILE *out = fopen(argv[3 + phase], "w");
+        if (!out) { fprintf(stderr, "cannot open %s\n", argv[3 + phase]); return 4; }
+        run_probe(out, root);
+        if (fclose(out) != 0) return 4;
+    }
+    return 0;
+}
+#endif

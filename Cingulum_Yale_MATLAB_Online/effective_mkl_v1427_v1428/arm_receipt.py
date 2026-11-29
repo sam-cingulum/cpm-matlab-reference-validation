@@ -42,6 +42,9 @@ def require(condition, reason):
 _spec = importlib.util.spec_from_file_location("cpm_hash_loaded", pathlib.Path(__file__).with_name("hash_loaded.py"))
 hl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hl)
+_pf_spec = importlib.util.spec_from_file_location("cpm_preflight_check", pathlib.Path(__file__).with_name("preflight_check.py"))
+pf = importlib.util.module_from_spec(_pf_spec)
+_pf_spec.loader.exec_module(pf)
 QUALIFIED, UNQUALIFIED = hl.QUALIFIED, hl.UNQUALIFIED
 UNQUALIFIED_PROFILE = hl.PROFILE_MISMATCH + ": provider evidence unqualified"
 UNQUALIFIED_BACKEND = hl.BACKEND_UNPROVEN + ": provider evidence unqualified"
@@ -337,8 +340,16 @@ def receipt(out, arm, job_log=None, validator=None):
                 result["version_string"] = raw["evidence"]["before"]["values"]["MKL_Get_Version_String"]
             result["effective_records"] = parse_records(raw["records"])
             result["native_getenv_MKL_CBWR"] = native_cbwr(out/"mkl_before.tsv")
+            # The no-MATLAB ABI preflight ran before MATLAB, on this very mkl.so.
+            result["preflight"] = pf.check_result(out)
+            if raw["provider"] == QUALIFIED:
+                require((result["preflight"]["provider"], result["preflight"]["provider_sha256"])
+                        == (raw["evidence"]["provider"], raw["evidence"]["digest"]),
+                        "preflight provider differs from the provider MATLAB used")
         else:
             require(not any((out/f).exists() for f in PROVIDER_FILES), "unexpected provider evidence")
+            require(not any((out/f).exists() for f in (pf.RESULT, *pf.RAW_FILES)), "unexpected preflight evidence")
+            result["preflight"] = "NOT_APPLICABLE_NO_QUERY"
             result["provider"] = "NOT_APPLICABLE_NO_QUERY"
             result["effective_profile"] = "NOT_APPLICABLE_NO_QUERY"
             result["backend_ownership"] = "NOT_APPLICABLE_NO_QUERY"

@@ -10,6 +10,7 @@ import unittest
 import arm_receipt as a
 import probe_cases
 import compare_arms
+import preflight_check
 
 PROVIDER = "/opt/hostedtoolcache/MATLAB/R2026b/bin/glnxa64/mkl.so"
 WRAPPER = "/opt/hostedtoolcache/MATLAB/R2026b/bin/glnxa64/libmwblas.so"
@@ -84,6 +85,19 @@ QUALIFIED_FILES = {"mkl_before.tsv": raw_phase(), "mkl_after.tsv": raw_phase(),
                    "effective_records.txt": records_for(raw_phase(), raw_phase())}
 
 
+def write_preflight(root, provider=PROVIDER, digest=DIGEST):
+    """The preflight files of a query job: raw files (content free, only bound by digest) and a result."""
+    import hashlib
+    raw = {name: f"{name} raw\n" for name in preflight_check.RAW_FILES}
+    for name, text in raw.items():
+        (root/name).write_text(text)
+    lines = [preflight_check.OK, f"provider\t{provider}\t{digest}",
+             "run\ta\tMKL_NUM_THREADS=1\tMKL_CBWR=AUTO\tthreads=1\tcbwr=2\tdynamic=1",
+             "run\tb\tMKL_NUM_THREADS=2\tMKL_CBWR=COMPATIBLE\tthreads=2\tcbwr=3\tdynamic=1"]
+    lines += [f"file\t{name}\t{hashlib.sha256(text.encode()).hexdigest()}" for name, text in raw.items()]
+    (root/preflight_check.RESULT).write_text("\n".join(lines) + "\n")
+
+
 class ReceiptTest(unittest.TestCase):
     def fixture(self, root, arm):
         lines = [f"arm={arm}", "MATLAB function entered", f"version={a.VERSION}"]
@@ -92,6 +106,7 @@ class ReceiptTest(unittest.TestCase):
             assert set(QUALIFIED_FILES) == set(a.PROVIDER_FILES)
             for f, text in QUALIFIED_FILES.items():
                 (root/f).write_text(text)
+            write_preflight(root)
         for stage in stages:
             lines += [f"stage={stage}", "maxNumCompThreads=1"]
             for key,value in a.CONTROLS.items():
@@ -744,6 +759,50 @@ class ReceiptTest(unittest.TestCase):
                 compare_arms.identity(dirs["query-only"], "query-only")
             with self.assertRaisesRegex(ValueError, "unapproved"):
                 compare([dirs[arm] for arm in a.ARMS])
+
+    def test_preflight_is_required_and_bound_in_the_query_arm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.fixture(root, "query-only")
+            good = receipt(root, "query-only")
+            self.assertEqual(good["status"], "EXACT_REPEAT_DIAGNOSTIC", good.get("error"))
+            self.assertEqual(good["preflight"]["result"], "PREFLIGHT_ABI_OK")
+            self.assertEqual(sorted(good["preflight"]["files"]), sorted(preflight_check.PHASE_FILES + (
+                "preflight-env.txt", "preflight-ldd.txt", "preflight-objdump.txt", "preflight-dlopen.txt")))
+            original = (root/preflight_check.RESULT).read_text()
+            def refused(reason):
+                got = receipt(root, "query-only")
+                self.assertEqual(got["status"], "INCOMPLETE_OR_INVALID", reason)
+                self.assertRegex(got["error"], reason)
+            for name in (preflight_check.RESULT, *preflight_check.RAW_FILES):
+                data = (root/name).read_bytes()
+                (root/name).unlink()
+                with self.subTest(missing=name):
+                    refused("missing preflight result|missing|differs")
+                (root/name).write_bytes(data)
+            (root/"preflight-ldd.txt").write_text("changed\n")
+            refused("differs from the preflight result")
+            (root/"preflight-ldd.txt").write_text("preflight-ldd.txt raw\n")
+            (root/preflight_check.RESULT).write_text(original.replace(preflight_check.OK, preflight_check.REFUSED, 1))
+            refused("not accepted")
+            (root/preflight_check.RESULT).write_text(original.replace(DIGEST, "cd" * 32, 1))
+            refused("preflight provider differs")
+            (root/preflight_check.RESULT).write_text(original.replace(PROVIDER, PROVIDER.replace("R2026b", "R2026a"), 1))
+            refused("preflight provider differs")
+            (root/preflight_check.RESULT).write_text(original)
+            self.assertEqual(receipt(root, "query-only")["status"], "EXACT_REPEAT_DIAGNOSTIC")
+
+    def test_preflight_is_refused_in_the_other_arms(self):
+        for arm in ("uninstrumented", "verbose-only"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                self.fixture(root, arm)
+                good = receipt(root, arm)
+                self.assertEqual(good["preflight"], "NOT_APPLICABLE_NO_QUERY")
+                write_preflight(root)
+                got = receipt(root, arm)
+                self.assertEqual(got["status"], "INCOMPLETE_OR_INVALID")
+                self.assertIn("unexpected preflight evidence", got["error"])
 
     def test_every_arm_receipt_carries_the_warmup_words(self):
         for arm in a.ARMS:

@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
           mkdir -p "$d/out"
-          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
+          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" "$d/preflight.sh" "$d/preflight_check.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
             echo "Rejected unapproved CPU $model" >&2
@@ -65,6 +65,17 @@ jobs:
           case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
           { sha256sum "$file" "$mkl" "$setup_bundle" "$run_bundle" "$helper" "$real_matlab"; printf 'executable=%s\nMKL_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nMKL_CBWR=%s\n' "$real_matlab" "$MKL_NUM_THREADS" "$OMP_NUM_THREADS" "$MKL_CBWR"; } >> "$d/out/identity.txt"
           printf 'CPM_REAL_MATLAB=%s\n' "$real_matlab" >> "$GITHUB_ENV"
+      - name: No-MATLAB ABI preflight of MATLAB's own mkl.so, before MATLAB starts (query-only)
+        if: matrix.arm == 'query-only'
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          # A standalone process (not MATLAB) dlopens bin/glnxa64/mkl.so and calls the same getters through
+          # the same probe code; a crash, a dlopen failure or a wrong value refuses the job before MATLAB.
+          bash "$d/preflight.sh" "$(dirname "$file")/../.." "$d/out"
       - name: Identical startup, uninstrumented or read-only query
         id: action_quiet
         if: matrix.arm != 'verbose-only'

@@ -67,6 +67,22 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   match the pin. score_replicas.py applies the preregistered rule written in its
   docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
   whatever its outcome, the others are recorded, nothing is rerun.
+- No-MATLAB ABI preflight (lead's ruling of 29 Nov 2026; every query-only job, after setup-matlab,
+  before MATLAB starts): preflight.sh compiles mkl_probe.c with -DCPM_PREFLIGHT (the same run_probe
+  code, a standalone main, still one byte-identical file) and, in a process that is not MATLAB,
+  dlopens MATLAB's own bin/glnxa64/mkl.so (size and sha256 pinned) and calls exactly the same
+  getters, before and after, in two runs: a = MKL_NUM_THREADS=1, MKL_CBWR=AUTO (must read 1/1/1 and
+  AUTO 2/2, and is the gate's own EFFECTIVE_PROFILE_MATCH), b = MKL_NUM_THREADS=2, MKL_CBWR=COMPATIBLE
+  (must read 2/2/2 and 3/3). The getters therefore read back what was set, so a wrong ABI (crash,
+  garbled domain argument, constant answer) refuses the job before MATLAB; so do a dlopen failure or an
+  unresolved dependency. The environment is exactly: LD_LIBRARY_PATH=<root>/bin/glnxa64:<root>/sys/os/glnxa64
+  (the sibling libraries of mkl.so, libiomp5 among them), PATH, LC_ALL=C, the two run variables and
+  OMP_NUM_THREADS; no LD_PRELOAD. Recorded flat in the artifact: preflight-env.txt (what was set),
+  preflight-ldd.txt, preflight-objdump.txt (objdump -T of the five getters and their disassembly),
+  preflight-dlopen.txt, the four preflight-{a,b}-{before,after}.tsv phases, and preflight_result.txt
+  (PREFLIGHT_ABI_OK plus the sha256 of each file). preflight_check.py judges them with the gate's own
+  structural validator; the arm receipt binds them and the provider must be the one MATLAB then used.
+  Local limit: mock providers only (the real mkl.so exists only in the job).
 - Records (not verdicts): effective_records.txt holds the raw CBWR values of both
   phases and is bound byte for byte in the receipt. The receipt field
   hypothesis_records (RECORD_ONLY_NOT_A_VERDICT) restates, for H1 to H3, the
@@ -176,7 +192,7 @@ test_arm_receipt.py -v, python3 test_hash_loaded.py -v, and python3
 test_probe_abi.py -v (needs a C compiler; mock providers only; set TMPDIR to a
 tmpfs or ext4 directory, since on btrfs the device numbers of stat and
 /proc/self/maps differ and every provider reads as missing), and python3
-test_score_replicas.py -v.
+test_score_replicas.py -v, and python3 test_preflight.py -v (also needs objdump, ldd and a tmpfs or ext4 TMPDIR).
 probe_cases.py holds the cases the first two share.
 No frozen holdout data is used. No genuine runtime results are claimed
 before dispatch and independent custody review.

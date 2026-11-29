@@ -79,6 +79,12 @@ def summary(result):
     out = {k: result[k] for k in keys if k in result}
     log = result.get("job_log", {})
     out["job_log"] = {k: log[k] for k in ("status", "all_reported_NThr_one", "missing_NThr") if k in log}
+    preflight = result.get("preflight")
+    if isinstance(preflight, dict):
+        out["preflight"] = {"result": preflight["result"], "result_sha256": preflight["result_sha256"],
+                            "runs": preflight["runs"]}
+    elif preflight is not None:
+        out["preflight"] = preflight
     return out
 
 

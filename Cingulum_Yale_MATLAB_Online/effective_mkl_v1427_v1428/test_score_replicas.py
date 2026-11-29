@@ -67,6 +67,8 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual(self.scored(result, os_name), {arm: 1 for arm in a.ARMS})
             arms = result["os"][os_name]["arms"]
             self.assertEqual(arms["query-only"]["gate"], "QUERY_GATE_MATCH")
+            self.assertEqual(arms["query-only"]["receipt"]["preflight"]["result"], "PREFLIGHT_ABI_OK")
+            self.assertEqual(arms["verbose-only"]["receipt"]["preflight"], "NOT_APPLICABLE_NO_QUERY")
             self.assertEqual(arms["verbose-only"]["gate"], "VERBOSE_BACKUP_COMPLETE")
             self.assertEqual(arms["uninstrumented"]["gate"], "REPEAT_EXACT")
             self.assertEqual({k: v["verdict"] for k, v in result["os"][os_name]["side_effects"].items()},
