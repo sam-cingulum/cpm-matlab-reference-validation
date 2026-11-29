@@ -40,6 +40,11 @@ CONSTANT_THREADS = GOOD.replace("static int nt(void){const char*e=getenv(\"MKL_N
                                 "static int nt(void){return 1;}")
 CONSTANT_CBWR = GOOD.replace('int v=!e?1:!strcmp(e,"AUTO")?2:!strcmp(e,"COMPATIBLE")?3:10;', "int v=2;(void)e;")
 CRASH = GOOD.replace("int mkl_serv_get_dynamic(void){return 1;}", "int mkl_serv_get_dynamic(void){abort();}")
+# BRANCH and ALL answer differently when wrong, so a swap of the two arguments in mkl_probe.c shows
+# up in the name of the row that is refused.
+BAD_ALL = GOOD.replace("return o==1||o==~0?v:-2;", "return o==1?v:o==~0?7:-2;")
+BAD_BRANCH = GOOD.replace("return o==1||o==~0?v:-2;", "return o==~0?v:o==1?8:-2;")
+HANG = GOOD.replace("int mkl_serv_get_dynamic(void){return 1;}", "int mkl_serv_get_dynamic(void){for(;;){}}")
 BAD_DOMAIN = GOOD.replace("d==1||d==5?nt():9", "d==1?nt():9")
 
 
@@ -137,6 +142,24 @@ class PreflightTest(unittest.TestCase):
 
     def test_wrong_domain_is_refused(self):
         self.refused(BAD_DOMAIN, r"=9, expected")
+
+    def test_a_wrong_all_answer_names_the_all_row(self):
+        self.refused(BAD_ALL, r"MKL_CBWR_Get:ALL=7, expected 2")
+
+    def test_a_wrong_branch_answer_names_the_branch_row(self):
+        self.refused(BAD_BRANCH, r"MKL_CBWR_Get:BRANCH=8, expected 2")
+
+    def test_a_hanging_getter_is_stopped_by_the_timeout(self):
+        text = (HERE / "preflight.sh").read_text()
+        # The real script bounds each run once, at 120 s; the test only shortens that bound in its staged copy.
+        self.assertEqual(text.count("timeout 120 env -i"), 1)
+        self.provider(HANG)
+        script = self.script()
+        script.write_text(text.replace("timeout 120 env -i", "timeout 3 env -i"))
+        run = subprocess.run(["bash", str(script), str(self.root), str(self.out)], capture_output=True, text=True,
+                             env=dict(os.environ, RUNNER_TEMP=str(self.base)), timeout=90)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("PREFLIGHT_ABI_REFUSED: run a did not complete", self.result())
 
     def test_crash_in_a_getter_is_refused(self):
         self.refused(CRASH, r"run a did not complete")

@@ -144,15 +144,92 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual(effects["query-only"]["words_equal"]["dot"], [0, 1])
             self.assertEqual(effects["verbose-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
 
-    def test_a_missing_replica_is_listed_absent(self):
+    def drop(self, root, os_name, arm, replica):
+        import shutil
+        shutil.rmtree(root/f"{os_name}-{arm}-r{replica}")
+
+    def test_a_missing_lower_replica_is_inconclusive_and_nothing_higher_is_scored(self):
+        # The cherry-pick path: replica 1 (approved, maybe bad) vanishes and a good replica 2 must NOT take over.
         with tempfile.TemporaryDirectory() as tmp:
             root = self.tree(pathlib.Path(tmp), {})
-            import shutil
-            shutil.rmtree(root/"ubuntu-22.04-query-only-r1")
+            self.drop(root, "ubuntu-22.04", "query-only", 1)
             result = sr.score(root, VALIDATOR)
-            self.assertEqual(self.scored(result, "ubuntu-22.04")["query-only"], 2)
+            arm = result["os"]["ubuntu-22.04"]["arms"]["query-only"]
+            self.assertEqual(arm, {"scored_replica": None, "gate": sr.ABSENT})
+            self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NO_SCORED_JOB")
             row = [r for r in result["replica_table"] if (r["os"], r["arm"], r["replica"]) == ("ubuntu-22.04", "query-only", 1)][0]
             self.assertEqual(row, {"os": "ubuntu-22.04", "arm": "query-only", "replica": 1, "present": False})
+            self.assertFalse(any(r["scored"] for r in result["replica_table"]
+                                 if (r["os"], r["arm"]) == ("ubuntu-22.04", "query-only") and r["present"]))
+            self.assertFalse(result["dispatch_complete"])
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+            # The other arms and the other OS are scored as before.
+            self.assertEqual(self.scored(result, "ubuntu-24.04"), {arm: 1 for arm in a.ARMS})
+            self.assertEqual(result["os"]["ubuntu-22.04"]["arms"]["verbose-only"]["scored_replica"], 1)
+
+    def test_a_gap_after_unapproved_replicas_is_inconclusive_not_no_approved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {("ubuntu-22.04", "query-only", 1): BAD})
+            self.drop(root, "ubuntu-22.04", "query-only", 2)
+            arm = sr.score(root, VALIDATOR)["os"]["ubuntu-22.04"]["arms"]["query-only"]
+            self.assertEqual(arm, {"scored_replica": None, "gate": sr.ABSENT})
+        with tempfile.TemporaryDirectory() as tmp:  # replica 3 missing after two unapproved: replica 3 could have been approved
+            root = self.tree(pathlib.Path(tmp), {("ubuntu-22.04", "query-only", r): BAD for r in (1, 2)})
+            self.drop(root, "ubuntu-22.04", "query-only", 3)
+            arm = sr.score(root, VALIDATOR)["os"]["ubuntu-22.04"]["arms"]["query-only"]
+            self.assertEqual(arm, {"scored_replica": None, "gate": sr.ABSENT})
+
+    def test_a_missing_higher_replica_does_not_move_the_score_but_blocks_overall_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            self.drop(root, "ubuntu-24.04", "verbose-only", 3)
+            result = sr.score(root, VALIDATOR)
+            self.assertEqual(self.scored(result, "ubuntu-24.04")["verbose-only"], 1)
+            self.assertFalse(result["dispatch_complete"])
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+
+    def test_a_missing_baseline_replica_is_inconclusive(self):
+        # Uninstrumented replica 1 is absent: replica 2 must not silently become the baseline.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            self.drop(root, "ubuntu-22.04", "uninstrumented", 1)
+            result = sr.score(root, VALIDATOR)
+            self.assertEqual(result["os"]["ubuntu-22.04"]["arms"]["uninstrumented"]["gate"], sr.ABSENT)
+            effects = result["os"]["ubuntu-22.04"]["side_effects"]
+            self.assertEqual(effects["query-only"], {"verdict": sr.ABSENT, "cpu_model": C7763})
+            self.assertEqual(effects["verbose-only"]["verdict"], sr.ABSENT)
+            self.assertFalse(result["side_effects_all_clear"])
+            self.assertEqual(result["os"]["ubuntu-24.04"]["side_effects"]["query-only"]["baseline_replica"], 1)
+        # A baseline gap after a matching replica 1 is irrelevant.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            self.drop(root, "ubuntu-22.04", "uninstrumented", 2)
+            effects = sr.score(root, VALIDATOR)["os"]["ubuntu-22.04"]["side_effects"]
+            self.assertEqual(effects["query-only"]["baseline_replica"], 1)
+
+    def test_overall_verdict_passes_only_when_everything_passes(self):
+        result = self.score({})
+        self.assertTrue(result["dispatch_complete"])
+        self.assertEqual(result["overall_verdict"], "PASS")
+        self.assertTrue(result["side_effects_all_clear"])
+        # Any arm without an approved CPU, a failed scored receipt or a word effect is not a pass.
+        result = self.score({("ubuntu-22.04", "query-only", r): BAD for r in (1, 2, 3)})
+        self.assertTrue(result["dispatch_complete"])
+        self.assertEqual(result["os"]["ubuntu-22.04"]["arms"]["query-only"]["gate"], "NO_APPROVED_CPU_JOB")
+        self.assertEqual(result["overall_verdict"], "NOT_PASS")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            (root/"ubuntu-24.04-uninstrumented-r1"/"entry.txt").write_text("arm=uninstrumented\n")
+            result = sr.score(root, VALIDATOR)
+            self.assertTrue(result["dispatch_complete"])
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            for rep in (1, 2):
+                (root/"ubuntu-24.04-query-only-r1"/f"dot-r{rep}.bin").write_bytes(bytes.fromhex("0000000000000080"))
+            result = sr.score(root, VALIDATOR)
+            self.assertFalse(result["side_effects_all_clear"])
+            self.assertEqual(result["overall_verdict"], "PASS")  # the arm gates all pass; the word effect is reported beside it
 
     def test_refusals(self):
         def mutate(edit):
@@ -204,6 +281,8 @@ class ScoringTest(unittest.TestCase):
                 first = target.read_bytes()
                 parsed = json.loads(first)
                 self.assertEqual(parsed["replicas"], 3)
+                self.assertTrue(parsed["dispatch_complete"])
+                self.assertEqual(parsed["overall_verdict"], "NOT_PASS")
                 self.assertEqual(self.scored(parsed, "ubuntu-22.04"), {arm: 1 for arm in a.ARMS})
                 self.assertEqual(parsed["os"]["ubuntu-22.04"]["arms"]["query-only"]["gate"], "RECEIPT_INCOMPLETE_OR_INVALID")
                 run = subprocess.run([sys.executable, "-B", *options, str(here/"score_replicas.py"), str(root), "--write", str(target)],

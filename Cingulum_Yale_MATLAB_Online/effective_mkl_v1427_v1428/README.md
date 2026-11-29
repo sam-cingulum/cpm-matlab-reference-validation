@@ -52,7 +52,8 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   evidence only. ABI evidence: on the local oneMKL 2026.0 the domain argument is
   passed by value (libmkl_intel_thread.so.3 reads %edi) and mkl_serv_get_max_threads
   is the same function with domain -1. MATLAB's own 2025.3 runtime was not
-  checkable offline; the first dispatch is therefore also the first ABI test.
+  checkable offline; the no-MATLAB preflight (preflight.sh, in every query-only job before MATLAB
+  starts) is therefore the first test of these getters against the real library.
 - Pinned build: the provider is bin/glnxa64/mkl.so with size 59532072, SHA-256
   afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04 (identical on
   both OS in the 46253901459 inventory) and a version string containing
