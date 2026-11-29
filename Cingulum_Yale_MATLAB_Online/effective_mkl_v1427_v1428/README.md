@@ -77,15 +77,35 @@ mapped provider and all fail-closed in hash_loaded.py:
   noload_unavailable (a loaded MATLAB math library that could not be
   re-opened without loading, so it was never searched) each make
   hash_loaded.py write UNQUALIFIED_PROVIDER_EVIDENCE.
-- Receipt binding: arm_receipt.py re-derives the query arm's provider,
-  effective profile and backend ownership from the complete raw phases.
-  It checks exact record grammar, fatal records, the in-process digest
-  against the post-run hash, and the same provider, identity and bytes
-  across phases. It never trusts the summary files: a summary may claim
-  less than the raw phases (UNQUALIFIED with an error and the unqualified
-  profile and backend texts), never more. Contradictions, including empty
-  raw phases or a global owner that isn't the provider behind OWNS_ALL,
-  make the receipt INCOMPLETE_OR_INVALID.
+- One shared validator: hash_loaded.structural() is the only parser of the
+  raw phases. It reads the two record files and nothing else: exact record
+  grammar and fatal records; canonical rooted paths (exact, absolute, no
+  "." or "..", strictly inside /opt/hostedtoolcache/MATLAB); positive inode
+  and size; one identity per library within a phase and across phases;
+  query type bounds (positive C int thread limits, C int CBWR, dynamic flag
+  0 or 1, non-blank version); pins and constants before the precheck;
+  symbol, digest and provider-identity rows bracketing the queries; the
+  in-process digest size equal to the identity size; the same provider,
+  identity and bytes across phases. verdict_texts() gives the exact
+  effective_profile.txt and backend_ownership.txt bytes, reasons included,
+  and check_hash_listing() requires the post-run listing to hold exactly the
+  observed libraries in sorted order, with the in-process provider digest.
+- Post-run facts, checked only by hash_loaded.post_run() on the runner and
+  not repeatable from receipt bytes: the MATLAB root and every library path
+  canonical on disk, a regular file whose dev/inode/size equal the probe's
+  identity, unchanged while hashed, and every non-provider library's post-run
+  digest. A refusal there is written as "PostRunError: ...".
+- Receipt binding: arm_receipt.py runs the same structural() and
+  verdict_texts() on the query arm's raw phases, with the job profile pinned
+  to COMPATIBLE, and requires every summary byte to equal the result. A
+  structural rejection must appear as UNQUALIFIED with exactly that error
+  and the unqualified profile, backend and empty listing. Qualified raw
+  phases may sit behind an UNQUALIFIED summary only with a PostRunError.
+  Anything else, a summary claiming more than the raw phases or a
+  different reason, makes the receipt INCOMPLETE_OR_INVALID.
+  test_hash_loaded.py checks, on all of its CLI cases, that the receipt
+  reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
+  of those cases through a full receipt in both phases.
 
 The probe has not yet run on genuine MATLAB: no workflow carrying it has
 been dispatched, so its behaviour against MathWorks' bundled MKL is
@@ -94,5 +114,6 @@ unverified until the first run.
 Local synthetic checks, each also under python3 -O: python3
 test_arm_receipt.py -v, python3 test_hash_loaded.py -v, and python3
 test_probe_abi.py -v (needs a C compiler; mock providers only).
+probe_cases.py holds the cases the first two share.
 No frozen holdout data is used. No genuine runtime results are claimed
 before dispatch and independent custody review.

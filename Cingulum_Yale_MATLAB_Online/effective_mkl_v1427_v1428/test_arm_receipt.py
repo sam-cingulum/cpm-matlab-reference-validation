@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import arm_receipt as a
+import probe_cases
 from compare_arms import compare
 
 
@@ -206,9 +207,23 @@ class ReceiptTest(unittest.TestCase):
             self.assertEqual(a.receipt(root,"query-only",job)["status"],"INCOMPLETE_OR_INVALID")
 
 
+    def receipt_with(self, files, absent=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            job = self.fixture(root, "query-only")
+            for f, text in files.items():
+                (root/f).write_text(text)
+            for f in absent:
+                (root/f).unlink()
+            return a.receipt(root, "query-only", job)
+
+    def assertInvalid(self, r, name):
+        self.assertEqual(r["status"], "INCOMPLETE_OR_INVALID", (name, r.get("error")))
+        self.assertEqual(r["provider"], "UNQUALIFIED", name)
+
     def test_query_summaries_bound_to_raw_phases(self):
         unq = {"provider_qualification.txt": "UNQUALIFIED_PROVIDER_EVIDENCE\n",
-               "provider_qualification_error.txt": "ValueError: x\n",
+               "provider_qualification_error.txt": "PostRunError: ValueError: library changed during post-run hash\n",
                "effective_profile.txt": "EFFECTIVE_PROFILE_MISMATCH: provider evidence unqualified\n",
                "backend_ownership.txt": "BACKEND_UNPROVEN: provider evidence unqualified\n",
                "loaded_library_hashes.tsv": ""}
@@ -225,57 +240,138 @@ class ReceiptTest(unittest.TestCase):
             "raw CBWR 1 behind MATCH": {"mkl_after.tsv": raw_phase({"MKL_CBWR_Get:BRANCH": "1"})},
             "raw LAPACK threads 2 behind MATCH": {"mkl_before.tsv": raw_phase({"MKL_Domain_Get_Max_Threads:LAPACK": "2"})},
             "post-run digest differs": {"loaded_library_hashes.tsv": f"{'0' * 64}\t{PROVIDER}\n"},
+            "hash listing missing": {"loaded_library_hashes.tsv": ""},
+            "hash listing extra library": {"loaded_library_hashes.tsv": f"{DIGEST}\t{PROVIDER}\n{DIGEST}\t{WRAPPER}\n"},
+            "hash listing duplicated": {"loaded_library_hashes.tsv": f"{DIGEST}\t{PROVIDER}\n" * 2},
             "backend summary rewritten": {"backend_ownership.txt": "BACKEND_PROVIDER_OWNS_ALL | provider dgemm_=/x\n"},
             "unknown raw record": {"mkl_after.tsv": raw_phase(extra=["mystery\tvalue"])},
             "extra raw column": {"mkl_before.tsv": raw_phase().replace("same_mapped_provider\n", "same_mapped_provider\tx\n", 1)},
             "unqualified summary with qualified profile": dict(unq, **{"effective_profile.txt": "EFFECTIVE_PROFILE_MATCH\n"}),
             "unqualified summary with OWNS_ALL": dict(unq, **{"backend_ownership.txt": f"BACKEND_PROVIDER_OWNS_ALL | {SUMMARY}\n"}),
+            "unqualified summary with hash rows": dict(unq, **{"loaded_library_hashes.tsv": f"{DIGEST}\t{PROVIDER}\n"}),
+            "unqualified summary, error not a post-run refusal": dict(unq, **{"provider_qualification_error.txt": "ValueError: x\n"}),
+            "raw rejection, error rewritten": dict(unq, **{"mkl_after.tsv": raw_phase({"MKL_Get_Dynamic": "17"}),
+                                                           "provider_qualification_error.txt": "ValueError: mkl_after.tsv: other\n"}),
             "provider error with qualified summary": {"provider_qualification_error.txt": "late\n"},
+            "hash scope rewritten": {"loaded_library_hash_scope.txt": "ALL\n"},
         }
+        # D3 29 Nov (m1a224dc505ccc3c): both phases edited, qualified summaries kept.
+        library = f"library\t{PROVIDER}\t2049\t77\t18"
+        def only_library_before_precheck(text):
+            rows = [r for r in text.split("\n") if r != library]
+            rows.insert(rows.index("provider_precheck\tsame_mapped_provider"), library)
+            return "\n".join(rows)
+        d3 = {
+            "D3 1: one identity row, before the precheck": only_library_before_precheck,
+            "D3 2: identity size 19, digest size 18": lambda t: t.replace(library, library[:-2] + "19"),
+            "D3 3: provider dev/inode 0/0": lambda t: t.replace(library, f"library\t{PROVIDER}\t0\t0\t18"),
+            "D3 4: MKL_Get_Dynamic 17": lambda t: t.replace("MKL_Get_Dynamic\t0\t", "MKL_Get_Dynamic\t17\t"),
+            "D3 5: empty version string": lambda t: t.replace("MKL_Get_Version_String\tSynthetic\t", "MKL_Get_Version_String\t\t"),
+        }
+        for name, edit in d3.items():
+            changed = edit(raw_phase())
+            self.assertNotEqual(changed, raw_phase(), name)
+            invalid[name] = {"mkl_before.tsv": changed, "mkl_after.tsv": changed}
         for name, files in invalid.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                job = self.fixture(root, "query-only")
-                for f, text in files.items():
-                    (root/f).write_text(text)
-                r = a.receipt(root, "query-only", job)
-                self.assertEqual(r["status"], "INCOMPLETE_OR_INVALID", (name, r.get("error")))
-                self.assertEqual(r["provider"], "UNQUALIFIED", name)
+            with self.subTest(name=name):
+                self.assertInvalid(self.receipt_with(files), name)
+        for name, edit in d3.items():
+            with self.subTest(honest=name):
+                changed = edit(raw_phase())
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = pathlib.Path(tmp)
+                    for f in a.PROVIDER_FILES[:2]:
+                        (root/f).write_text(changed)
+                    error = a.recompute(root)["error"]
+                r = self.receipt_with(dict(unq, **{"mkl_before.tsv": changed, "mkl_after.tsv": changed,
+                                                   "provider_qualification_error.txt": error}))
+                self.assertEqual((r["status"], r["provider"]), ("EXACT_REPEAT_DIAGNOSTIC", "UNQUALIFIED_PROVIDER_EVIDENCE"), r)
         honest = {
-            "empty raw, honest summaries": dict(unq, **{"mkl_before.tsv": "", "mkl_after.tsv": ""}),
-            "noload raw, honest summaries": dict(unq, **{"mkl_after.tsv": raw_phase(extra=[f"noload_unavailable\t{WRAPPER}"])}),
-            "qualified raw, hash_loaded refused post-run": dict(unq),
+            "empty raw, honest summaries": (dict(unq, **{"mkl_before.tsv": "", "mkl_after.tsv": "",
+                "provider_qualification_error.txt": "ValueError: mkl_before.tsv: empty or malformed record stream\n"}),
+                "mkl_before.tsv: empty or malformed record stream"),
+            "noload raw, honest summaries": (dict(unq, **{"mkl_after.tsv": raw_phase(extra=[f"noload_unavailable\t{WRAPPER}"]),
+                "provider_qualification_error.txt": "ValueError: mkl_after.tsv: noload_unavailable: loaded library not searched\n"}),
+                "mkl_after.tsv: noload_unavailable"),
+            "digest unavailable raw, honest summaries": (dict(unq, **{"mkl_before.tsv": raw_phase().replace(
+                    f"digest\tprecheck\t{PROVIDER}\t{DIGEST}\t18", f"digest_unavailable\tprecheck\t{PROVIDER}"),
+                "provider_qualification_error.txt": "ValueError: mkl_before.tsv: in-process provider digest unavailable\n"}),
+                "mkl_before.tsv: in-process provider digest unavailable"),
+            "qualified raw, hash_loaded refused post-run": (dict(unq), "hash_loaded post-run: PostRunError"),
         }
-        for name, files in honest.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                job = self.fixture(root, "query-only")
-                for f, text in files.items():
-                    (root/f).write_text(text)
-                r = a.receipt(root, "query-only", job)
+        for name, (files, reason) in honest.items():
+            with self.subTest(name=name):
+                r = self.receipt_with(files)
                 self.assertEqual(r["status"], "EXACT_REPEAT_DIAGNOSTIC", (name, r.get("error")))
                 self.assertEqual(r["provider"], "UNQUALIFIED_PROVIDER_EVIDENCE", name)
                 self.assertTrue(r["effective_profile"].startswith("EFFECTIVE_PROFILE_MISMATCH"), name)
                 self.assertTrue(r["backend_ownership"].startswith("BACKEND_UNPROVEN"), name)
-                reason = {"empty raw, honest summaries": "mkl_before.tsv empty",
-                          "noload raw, honest summaries": "mkl_after.tsv: noload_unavailable"}.get(name, "post-run provider digest")
                 self.assertIn(reason, r["provider_reason"], name)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            job = self.fixture(root, "query-only")
-            (root/"mkl_after.tsv").write_text(raw_phase({"MKL_CBWR_Get:ALL": "65539"}))
-            (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MISMATCH: after MKL_CBWR_Get:ALL=65539\n")
-            r = a.receipt(root, "query-only", job)
-            self.assertEqual((r["status"], r["provider"]), ("EXACT_REPEAT_DIAGNOSTIC", "SAME_MAPPED_PROVIDER_BEFORE_AFTER"))
-            self.assertTrue(r["effective_profile"].startswith("EFFECTIVE_PROFILE_MISMATCH"))
-            glob = {"dgeqrf_": WRAPPER}
-            (root/"mkl_before.tsv").write_text(raw_phase(glob=glob)); (root/"mkl_after.tsv").write_text(raw_phase(glob=glob))
-            (root/"effective_profile.txt").write_text("EFFECTIVE_PROFILE_MATCH\n")
-            summary = SUMMARY.replace(f"global dgeqrf_=unresolved", f"global dgeqrf_={WRAPPER}")
-            (root/"backend_ownership.txt").write_text(f"BACKEND_UNPROVEN: before global dgeqrf_ owned by x | {summary}\n")
-            r = a.receipt(root, "query-only", job)
-            self.assertEqual(r["status"], "EXACT_REPEAT_DIAGNOSTIC", r.get("error"))
-            self.assertTrue(r["backend_ownership"].startswith("BACKEND_UNPROVEN"))
+
+    def test_exact_mismatch_reasons(self):
+        reason = "EFFECTIVE_PROFILE_MISMATCH: after MKL_CBWR_Get:ALL=65539 expected 3\n"
+        files = {"mkl_after.tsv": raw_phase({"MKL_CBWR_Get:ALL": "65539"})}
+        r = self.receipt_with(dict(files, **{"effective_profile.txt": reason}))
+        self.assertEqual((r["status"], r["provider"], r["effective_profile"]),
+                         ("EXACT_REPEAT_DIAGNOSTIC", "SAME_MAPPED_PROVIDER_BEFORE_AFTER", reason.strip()), r.get("error"))
+        for bad in ("EFFECTIVE_PROFILE_MISMATCH: after MKL_CBWR_Get:ALL=65539\n",
+                    "EFFECTIVE_PROFILE_MISMATCH: before MKL_CBWR_Get:ALL=65539 expected 3\n",
+                    "EFFECTIVE_PROFILE_MISMATCH: x\n", "EFFECTIVE_PROFILE_MATCH\n"):
+            self.assertInvalid(self.receipt_with(dict(files, **{"effective_profile.txt": bad})), bad)
+        glob = {"dgeqrf_": WRAPPER}
+        summary = SUMMARY.replace("global dgeqrf_=unresolved", f"global dgeqrf_={WRAPPER}")
+        exact = (f"BACKEND_UNPROVEN: before global dgeqrf_ owned by {WRAPPER} (r-xp); "
+                 f"after global dgeqrf_ owned by {WRAPPER} (r-xp) | {summary}\n")
+        files = {"mkl_before.tsv": raw_phase(glob=glob), "mkl_after.tsv": raw_phase(glob=glob)}
+        r = self.receipt_with(dict(files, **{"backend_ownership.txt": exact}))
+        self.assertEqual((r["status"], r["backend_ownership"]), ("EXACT_REPEAT_DIAGNOSTIC", exact.strip()), r.get("error"))
+        for bad in (f"BACKEND_UNPROVEN: before global dgeqrf_ owned by x | {summary}\n",
+                    f"BACKEND_UNPROVEN: after global dgeqrf_ owned by {WRAPPER} (r-xp) | {summary}\n",
+                    f"BACKEND_PROVIDER_OWNS_ALL | {summary}\n"):
+            self.assertInvalid(self.receipt_with(dict(files, **{"backend_ownership.txt": bad})), bad)
+
+    def test_every_primary_negative_through_receipt(self):
+        """Every hash_loaded case on the receipt: qualified summaries only where the primary qualifies."""
+        root = a.hl.MATLAB_ROOT
+        other = f"{root}/R2026b/bin/glnxa64/mkl-other.so"
+        ids = {PROVIDER: (2049, 77, 18), other: (2049, 78, 24)}
+        digests = {PROVIDER: (DIGEST, 18), other: ("cd" * 32, 24)}
+        cases = probe_cases.build(PROVIDER, other, f"{root}/../not-matlab", root,
+                                  lambda p: ids[str(p)], lambda p: digests[str(p)])
+        good = probe_cases.text(cases["good"][1])
+        rejected = 0
+        for name, (before, after, expected, profile) in cases.items():
+            phases = dict(zip(a.PROVIDER_FILES[:2], (probe_cases.text(before), probe_cases.text(after))))
+            present = {f: t for f, t in phases.items() if t is not None}
+            absent = [f for f, t in phases.items() if t is None]
+            with self.subTest(case=name):
+                r = self.receipt_with(present, absent)
+                # The qualified summaries describe the good phases under the pinned job
+                # profile (COMPATIBLE); any other raw phases make them claim too much.
+                # A native_getenv record bears on no summary.
+                if (phases == {f: good for f in phases} or name == "both phases: native_getenv record"
+                        or name == "both phases: identity disagrees with the file on disk"):  # disk-only defect
+                    self.assertEqual(r["status"], "EXACT_REPEAT_DIAGNOSTIC", (name, r.get("error")))
+                else:
+                    self.assertInvalid(r, name)
+                    rejected += 1
+                if expected is False and not absent:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        for f, t in present.items():
+                            (pathlib.Path(tmp)/f).write_text(t)
+                        raw = a.recompute(pathlib.Path(tmp))
+                    if name in probe_cases.POST_RUN_ONLY:
+                        self.assertEqual(raw["provider"], a.QUALIFIED)  # needs the files on disk
+                        continue
+                    self.assertEqual(raw["provider"], a.UNQUALIFIED, name)
+                    honest = {"provider_qualification.txt": a.UNQUALIFIED + "\n",
+                              "provider_qualification_error.txt": raw["error"],
+                              "effective_profile.txt": a.UNQUALIFIED_PROFILE + "\n",
+                              "backend_ownership.txt": a.UNQUALIFIED_BACKEND + "\n",
+                              "loaded_library_hashes.tsv": ""}
+                    r = self.receipt_with(dict(present, **honest))
+                    self.assertEqual((r["status"], r["provider"]), ("EXACT_REPEAT_DIAGNOSTIC", a.UNQUALIFIED), r.get("error"))
+        self.assertGreater(rejected, 70)
 
 
 if __name__ == "__main__":
