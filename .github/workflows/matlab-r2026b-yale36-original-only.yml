@@ -29,7 +29,11 @@ jobs:
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
-          echo '1cb1043f0195f53a6ee7504c5bad9fe0a1dca9e6ab21a56fbc11e68dedcde82a' " $d/run_yale36_original_only.m" | sha256sum -c -
+          echo 'efea14e17234d14fee8247b820825d8798b95fc7ec7c3a09517ca8554f68af65' " $d/run_yale36_original_only.m" | sha256sum -c -
+          echo 'c7ad0047a3e8f66d4c9258fa30dc8d96d10a96e8488cf40b423163303d5041ab' " $d/effective_gate.py" | sha256sum -c -
+          echo 'da1242b1a02a6217bf95efa74a85ebf652cb5cf94c3b0d28f3d47c26548caaab' " $d/evidence_rules.py" | sha256sum -c -
+          echo '0d249fb3acf7fcc759ccb112b719647d20e52bb7f18fb6f4959804d4bf890617' " $d/mkl_probe.c" | sha256sum -c -
+          echo '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2' " $d/hash_loaded.py" | sha256sum -c -
           echo '1eacd443514200faa18629cf1974c9c9ff909b13e9d9b5b5f87245cea39ab169' " $d/public_fixtures.sha256" | sha256sum -c -
           test "$(wc -l < "$d/public_fixtures.sha256")" -eq 18
           sha256sum -c "$d/public_fixtures.sha256"
@@ -56,12 +60,14 @@ jobs:
             echo 'Job CBWR=${{ matrix.cbwr }}'
             uname -a
             lscpu
-            sha256sum "$d/run_yale36_original_only.m" "$d/public_fixtures.sha256"
+            sha256sum "$d/run_yale36_original_only.m" "$d/public_fixtures.sha256" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/effective_gate.py" "$d/evidence_rules.py"
             sha256sum -c "$d/public_fixtures.sha256"
           } > "$d/out/original_cpu.txt"
-          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
-          if ! printf '%s' "$model" | grep -Eq '^AMD EPYC .*(7763|9V45)'; then
-            echo "Rejected unapproved CPU $model" >&2
+          # Early refusal only; the verify step applies evidence_rules.check_cpu to the record.
+          model="$(lscpu | grep 'Model name' || true)"
+          if ! printf '%s\n' "$model" | grep -Eqx 'Model name: +AMD EPYC (7763 64|9V45 96)-Core Processor' \
+             || [ "$(printf '%s\n' "$model" | wc -l)" -ne 1 ]; then
+            echo "Rejected unapproved CPU: $model" >&2
             exit 86
           fi
       - name: Fetch and pin original unmodified Yale CPM and OHBM sources
@@ -129,81 +135,165 @@ jobs:
         with:
           startup-options: -singleCompThread
           command: cd('Cingulum_Yale_MATLAB_Online/yale36_original_only'); run_yale36_original_only('${{ matrix.cbwr }}')
+      - name: Qualify the same mapped MKL provider before and after, and hash loaded libraries
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_original_only
+          echo '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2' " $d/hash_loaded.py" | sha256sum -c -
+          status=0
+          python3 -I -B "$d/hash_loaded.py" "$d/out" || status=$?
+          # Diagnostic record only (not a gate): where each BLAS/LAPACK entry point
+          # resolves through the provider handle and in global scope, with each
+          # owner's post-run dev/inode/size/SHA-256, so the first run shows the chain.
+          python3 -I - "$d/out" <<'PY'
+          import hashlib, os, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          names = ('dgemm_', 'ddot_', 'dgeqrf_', 'dpotrf_')
+          rows, owners = [], set()
+          for phase in ('before', 'after'):
+              try:
+                  text = (out / f'mkl_{phase}.tsv').read_bytes().decode('utf-8', 'replace')
+                  records = [line.split('\t') for line in text.split('\n')]
+              except OSError:
+                  records = []
+              found = {(r[1], r[2]): (r[3], r[4]) for r in records if r[0] == 'backend' and len(r) == 5}
+              for scope in ('provider', 'global'):
+                  for name in names:
+                      owner, perms = found.get((scope, name), ('absent', '-'))
+                      rows.append(f'resolves\t{phase}\t{scope}\t{name}\t{owner}\t{perms}\n')
+                      if owner.startswith('/'):
+                          owners.add(owner)
+          for owner in sorted(owners):
+              try:
+                  with open(owner, 'rb') as handle:
+                      st = os.fstat(handle.fileno()); digest = hashlib.sha256()
+                      for block in iter(lambda: handle.read(1 << 20), b''):
+                          digest.update(block)
+                  rows.append(f'owner\t{owner}\t{st.st_dev}\t{st.st_ino}\t{st.st_size}\t{digest.hexdigest()}\n')
+              except OSError:
+                  rows.append(f'owner\t{owner}\tunavailable\n')
+          (out / 'backend_owners.tsv').write_text(''.join(rows))
+          PY
+          test "$(cat "$d/out/provider_qualification.txt")" = SAME_MAPPED_PROVIDER_BEFORE_AFTER
+          test ! -s "$d/out/provider_qualification_error.txt"
+          test "$(cat "$d/out/effective_profile.txt")" = EFFECTIVE_PROFILE_MATCH
+          # Backend ownership is recorded and format-checked, not required (lead and D3, 29 Nov).
+          grep -E -q '^(BACKEND_PROVIDER_OWNS_ALL|BACKEND_UNPROVEN: [^|]+) \| provider dgemm_=' "$d/out/backend_ownership.txt"
+          test "$(wc -l < "$d/out/backend_ownership.txt")" -eq 1
+          test "$status" -eq 0
       - name: Verify source-only binary64 evidence and produce its SHA256 custody manifest
         shell: bash
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
-          python3 - "$d" <<'PY'
-          import json, pathlib, re, sys
+          python3 -I -B - "$d" <<'PY'
+          import hashlib, pathlib, re, sys, types
 
           root = pathlib.Path(sys.argv[1])
           output = root / 'out'
-          provenance = json.loads((output / 'provenance.json').read_text())
-          assert provenance['classification'] == 'YALE36_ORIGINAL_ONLY_MATHWORKS_R2026B_BINARY64'
-          assert provenance['release'] == '2026b' and 'Update 1' in provenance['runtime_version']
-          assert provenance['completed_case_count'] == 36
-          assert provenance['mkl_num_threads'] == '1'
-          assert provenance['omp_num_threads'] == '1'
-          assert provenance['max_computation_threads'] == 1
-          for key in ('argv_single_comp_thread_count', 'argv_batch_count'):
-              assert type(provenance[key]) is int and provenance[key] == 1
-          expected_cbwr = '' if '${{ matrix.cbwr }}' == 'DEFAULT' else '${{ matrix.cbwr }}'
-          assert provenance['mkl_cbwr'] == expected_cbwr
-          assert provenance['initial_mkl_num_threads'] == '1'
-          assert provenance['initial_omp_num_threads'] == '1'
-          assert provenance['initial_mkl_cbwr'] == expected_cbwr
-          cpu = (output / 'original_cpu.txt').read_text().splitlines()
-          for boundary in ('Workflow pre-action', 'MATLAB initial', 'MATLAB current'):
-              for key, value in (('MKL_NUM_THREADS', '1'), ('OMP_NUM_THREADS', '1'), ('MKL_CBWR', expected_cbwr)):
-                  assert [line for line in cpu if line.startswith(f'{boundary} {key}=')] == [f'{boundary} {key}={value}']
-          assert [line for line in cpu if line.startswith('MATLAB entry maxNumCompThreads=')] == ['MATLAB entry maxNumCompThreads=1']
-          for flag in ('-singleCompThread', '-batch'):
-              prefix = f'MATLAB entry argv {flag} count='
-              assert [line for line in cpu if line.startswith(prefix)] == [prefix + '1']
-          assert provenance['source_yale_cpm'] == 'b903f83b476b745417b1f062f6777f5ffe118f1a'
-          assert provenance['source_yale_ohbm'] == '708999b8bb27ae69722775c323da9f14ef6732c7'
-          scenarios = ['baseline','clean','severe_outlier','rescaled','reversed','47_subjects']
-          profiles = ['main','ohbm','partial-pearson','partial-spearman','ridge-compat','pca']
-          expected = {'predictions','pearson_r'}
-          words = 0
-          for scenario in scenarios:
-              for profile in profiles:
-                  record = json.loads((output / f'original-{scenario}-{profile}.json').read_text())
-                  assert (record['scenario'],record['profile']) == (scenario,profile)
-                  primary = output / f'original-{scenario}-{profile}.json'
-                  repeat = output / f'repeat-{scenario}-{profile}.json'
-                  assert primary.read_bytes() == repeat.read_bytes()
-                  rng = record['rng']
-                  assert rng['expected_after'] == rng['actual_after']
-                  assert sorted(rng['fold_visit_order']) == list(range(1,record['subjects']+1))
-                  assert 'Elapsed time is ' not in record['warnings']['transcript']
-                  assert record['subjects'] == (47 if scenario == '47_subjects' else 48)
-                  fields = record['fields']
-                  required = expected | ({'alpha','lambda'} if profile in {'ridge-compat','pca'} else set())
-                  if profile == 'pca':
-                      required |= {'observed_fold_components','pca_loadings'}
-                  assert set(fields) == required == set(record['shapes'])
-                  count = 0
-                  for name, value in fields.items():
-                      if isinstance(value,str): value = [value]
-                      assert isinstance(value,list) and value
-                      assert all(isinstance(w,str) and re.fullmatch('[0-9a-f]{16}',w) for w in value)
-                      shape = record['shapes'][name]
-                      n = record['subjects']
-                      expected_shape = [n,2] if name=='pca_loadings' else ([1,n] if name in {'predictions','observed_fold_components'} else [1,1])
-                      assert shape == expected_shape
-                      assert len(value)==shape[0]*shape[1]
-                      count += len(value)
-                  assert count==record['word_count']
-                  words += count
-          assert len(list(output.glob('original-*.json')))==36
-          assert len(list(output.glob('repeat-*.json')))==36
-          assert words==2643, f'Unexpected total words {words}'
+          cbwr = '${{ matrix.cbwr }}'
+          def exact(name):
+              # Evidence this suite writes: UTF-8 bytes, LF only (no CR folding, no splitlines).
+              text = (output / name).read_bytes().decode('utf-8')
+              assert '\r' not in text, name
+              return text
+          def pinned(name, digest):
+              # Compile exactly the pinned bytes into a module (no import path, no .pyc).
+              path = root / name
+              source = path.read_bytes()
+              assert hashlib.sha256(source).hexdigest() == digest, name
+              module = types.ModuleType(name[:-3])
+              module.__file__ = str(path)
+              exec(compile(source, str(path), 'exec'), module.__dict__)
+              return module
+          # Shared source-only structural rules (the private verifier runs a pinned
+          # byte-identical copy): strict JSON (unique keys, finite numbers only), exact
+          # provenance keys and types, one approved CPU model record, launch/argv/run
+          # identity lines, and every case record with cross-case RNG/fold consistency.
+          rules = pinned('evidence_rules.py', 'da1242b1a02a6217bf95efa74a85ebf652cb5cf94c3b0d28f3d47c26548caaab')
+          provenance = rules.check_provenance(rules.strict_json((output / 'provenance.json').read_bytes(), 'provenance.json'), cbwr)
+          cpu = rules.lf_lines((output / 'original_cpu.txt').read_bytes(), 'original_cpu.txt')
+          rules.check_cpu(cpu, provenance, cbwr, '${{ matrix.os }}')
+          census_flags = ['-singleCompThread', '-batch', '-r', '-nodesktop', '-nosplash', '-noAppIcon',
+                          '-nojvm', '-nodisplay', '-logfile', '-sd', '-useStartupFolderPref', '-softwareopengl']
+          census = [line.split('\t') for line in rules.lf_lines((output / 'argv_census.tsv').read_bytes(), 'argv_census.tsv')]
+          assert census[0] == ['cmdline', 'OK']
+          census = census[1:]
+          assert [row[0] for row in census] == ['argc', *['flag'] * len(census_flags), 'other', 'batch_command']
+          assert all(len(row) == 2 for row in census[:1] + census[-2:]) and all(len(row) == 3 for row in census[1:-2])
+          assert [row[1] for row in census[1:-2]] == census_flags
+          numbers = [census[0][1], *[row[2] for row in census[1:-2]], census[-2][1]]
+          assert all(re.fullmatch('0|[1-9][0-9]*', n) for n in numbers)
+          argc, *flag_counts, other = map(int, numbers)
+          counts = dict(zip(census_flags, flag_counts))
+          assert argc - 1 == sum(flag_counts) + other and other >= 1
+          assert (counts['-singleCompThread'], counts['-batch'], counts['-r']) == (1, 1, 0)
+          assert census[-1][1] == 'MATCH'
+          assert rules.same(provenance['argv_argc'], argc)
+          expected_branch = provenance['expected_mkl_cbwr_branch']
+          gate_values = {'MKL_Get_Max_Threads': '1', 'MKL_Domain_Get_Max_Threads:BLAS': '1',
+                         'MKL_Domain_Get_Max_Threads:LAPACK': '1', 'MKL_CBWR_Get:BRANCH': str(expected_branch),
+                         'MKL_CBWR_Get:ALL': str(expected_branch)}
+          # Phases, listing and both verdicts through CPM's pinned hash_loaded.py itself: one shared
+          # pure validator (as #7's arm_receipt.py uses it), never a second parser here.
+          hl = pinned('hash_loaded.py', '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2')
+          matlab_root = hl.MATLAB_ROOT
+          evidence = hl.structural(output, matlab_root)
+          listing = exact('loaded_library_hashes.tsv')
+          hl.check_hash_listing(listing, evidence)
+          assert exact('provider_qualification.txt') == hl.QUALIFIED + '\n'
+          assert exact('provider_qualification_error.txt') == ''
+          assert exact('loaded_library_hash_scope.txt') == 'POST_RUN_FILE_BYTES_ONLY; mapped identity observed in MATLAB\n'
+          expected_ownership, expected_profile = hl.verdict_texts(evidence, None if cbwr == 'DEFAULT' else cbwr)
+          assert exact('effective_profile.txt') == expected_profile == hl.PROFILE_MATCH + '\n'
+          for phase in ('before', 'after'):
+              for name, value in gate_values.items():
+                  assert evidence[phase]['values'][name] == value, (phase, name)
+          # Backend ownership is a record, not a gate (lead and D3, 29 Nov), but it must be the
+          # record the raw rows imply: hash_loaded.py's own verdict, reason and summary bytes.
+          assert exact('backend_ownership.txt') == expected_ownership
+          # The in-job gates (effective_gate.py: the same hash_loaded.py functions) wrote their
+          # match lines, so the before phase qualified ahead of the first original call.
+          assert exact('precall_gate.txt') == 'PRECALL_EFFECTIVE_PROFILE_MATCH\n'
+          assert exact('postcall_gate.txt') == 'POSTCALL_EFFECTIVE_PROFILE_MATCH\n'
+          assert (output / 'public_fixtures.sha256').read_bytes() == (root / 'public_fixtures.sha256').read_bytes()
+          provider, provider_digest, libraries = evidence['provider'], evidence['digest'], evidence['libraries']
+          hashes = {path: digest for digest, path in (line.split('\t') for line in listing[:-1].split('\n'))}
+          before_owners, after_owners = evidence['before']['owners'], evidence['after']['owners']
+          backend = hl.BACKEND
+          owner_lines = rules.lf_lines((output / 'backend_owners.tsv').read_bytes(), 'backend_owners.tsv')
+          assert owner_lines[:16] == [f'resolves\t{phase}\t{scope}\t{name}\t{owners[scope, name][0]}\t{owners[scope, name][1]}'
+                                      for phase, owners in (('before', before_owners), ('after', after_owners))
+                                      for scope in ('provider', 'global') for name in backend]
+          owner_paths = sorted({owner for owners in (before_owners, after_owners) for owner, _ in owners.values() if owner.startswith('/')})
+          owner_rows = [line.split('\t') for line in owner_lines[16:]]
+          assert [row[1] if len(row) > 1 else None for row in owner_rows] == owner_paths
+          for row in owner_rows:
+              path = row[1]
+              if row == ['owner', path, 'unavailable']:
+                  # Allowed only where no qualified evidence for that path exists.
+                  assert path != provider and path not in libraries and path not in hashes, path
+                  continue
+              assert len(row) == 6 and row[0] == 'owner' and all(re.fullmatch('[1-9][0-9]*', v) for v in row[2:5])
+              assert re.fullmatch('[0-9a-f]{64}', row[5]) and row[5] != '0' * 64
+              if path in libraries:
+                  assert tuple(map(int, row[2:5])) == libraries[path], path
+              if path in hashes:
+                  assert row[5] == hashes[path], path
+              if path == provider:
+                  assert tuple(map(int, row[2:5])) == libraries[provider] and row[5] == provider_digest
+          words = rules.check_cases(lambda name: (output / name).read_bytes())
+          assert sorted(p.name for p in output.glob('original-*.json')) == sorted(f'original-{s}-{p}.json' for s in rules.SCENARIOS for p in rules.PROFILES)
+          assert sorted(p.name for p in output.glob('repeat-*.json')) == sorted(f'repeat-{s}-{p}.json' for s in rules.SCENARIOS for p in rules.PROFILES)
           print(f'36 genuine original-only profiles, {words} raw binary64 words, two matching executions each')
           PY
           cd "$d/out"
-          sha256sum original-*.json repeat-*.json provenance.json original_cpu.txt public_fixtures.sha256 > original_sha256_manifest.txt
+          sha256sum original-*.json repeat-*.json provenance.json original_cpu.txt public_fixtures.sha256 \
+            argv_census.tsv mkl_before.tsv mkl_after.tsv provider_qualification.txt provider_qualification_error.txt effective_profile.txt \
+            backend_ownership.txt backend_owners.tsv loaded_library_hashes.tsv loaded_library_hash_scope.txt \
+            precall_gate.txt postcall_gate.txt > original_sha256_manifest.txt
           sha256sum -c original_sha256_manifest.txt
       - name: Preserve genuine originals and diagnostics from rejected environments
         if: always()

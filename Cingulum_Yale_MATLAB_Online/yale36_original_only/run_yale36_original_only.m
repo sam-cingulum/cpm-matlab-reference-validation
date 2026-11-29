@@ -2,10 +2,72 @@ function run_yale36_original_only(cbwr)
 % Capture genuine original Yale results as binary64 words for six public
 % synthetic scenarios and six unchanged original model entry points.
 % Capture the actual launcher and MATLAB entry environments before any Yale calls.
+% Startup-route evidence comes first, before every other check (D3 review).
+% Count exact argument tokens from the actual MATLAB process, not the
+% workflow's requested options. Do not persist the raw command line.
+% Acquisition failures do not assert here: they become the census verdict
+% cmdline=UNREADABLE|MALFORMED|NO_EXECUTABLE, which is written before the
+% run stops. The only check that can precede the census is opening the
+% census file itself (the workflow creates out/ before MATLAB starts).
+root = fileparts(mfilename('fullpath'));
+cmdline_status = 'OK';
+argv = {};
+fid = fopen('/proc/self/cmdline','rb');
+if fid < 0
+    cmdline_status = 'UNREADABLE';
+else
+    cmdline = fread(fid,Inf,'*uint8').';
+    fclose(fid);
+    if isempty(cmdline) || cmdline(end) ~= 0
+        cmdline_status = 'MALFORMED';
+    else
+        argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
+        if isempty(argv{1}); cmdline_status = 'NO_EXECUTABLE'; end
+        argv = argv(2:end);
+    end
+end
+census_flags = {'-singleCompThread','-batch','-r','-nodesktop','-nosplash','-noAppIcon', ...
+    '-nojvm','-nodisplay','-logfile','-sd','-useStartupFolderPref','-softwareopengl'};
+census_counts = zeros(1,numel(census_flags));
+for j = 1:numel(census_flags)
+    census_counts(j) = sum(strcmp(argv,census_flags{j}));
+end
+other_count = numel(argv) - sum(census_counts);
+single_count = census_counts(1);
+batch_count = census_counts(2);
+r_count = census_counts(3);
+% The token after -batch must have the pinned helper's form; only the
+% pattern verdict is kept, never the token (it holds a random temp name).
+helper_command = ['^setenv\(''MW_ORIG_WORKING_FOLDER'',cd\(''/tmp/run_matlab_command-[A-Za-z0-9]{6}''\)\); ', ...
+    'command_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$'];
+batch_at = find(strcmp(argv,'-batch'));
+batch_command = 'ABSENT';
+if numel(batch_at) > 1
+    batch_command = 'AMBIGUOUS';
+elseif isscalar(batch_at) && batch_at < numel(argv)
+    batch_command = 'MISMATCH';
+    if ~isempty(regexp(argv{batch_at+1},helper_command,'once')); batch_command = 'MATCH'; end
+end
+fid = fopen(fullfile(root,'out','argv_census.tsv'),'w');
+assert(fid >= 0, 'Cannot record MATLAB argv census');
+fprintf(fid,'cmdline\t%s\n',cmdline_status);
+if ~strcmp(cmdline_status,'OK'); fclose(fid); end
+assert(strcmp(cmdline_status,'OK'), 'MATLAB process command line %s', cmdline_status);
+fprintf(fid,'argc\t%d\n',numel(argv)+1);
+for j = 1:numel(census_flags)
+    fprintf(fid,'flag\t%s\t%d\n',census_flags{j},census_counts(j));
+end
+fprintf(fid,'other\t%d\n',other_count);
+fprintf(fid,'batch_command\t%s\n',batch_command);
+fclose(fid);
 assert(any(strcmp(cbwr,{'COMPATIBLE','DEFAULT'})), 'Unknown MKL compatibility mode');
 expected_cbwr = cbwr;
 if strcmp(cbwr,'DEFAULT'); expected_cbwr = ''; end
-root = fileparts(mfilename('fullpath'));
+% Effective branch from the pinned oneMKL mkl_types.h: MKL_CBWR_COMPATIBLE=3,
+% and MKL_CBWR_BRANCH_OFF=1 when MKL_CBWR is unset. MKL_CBWR_Get(MKL_CBWR_ALL)
+% must equal the same value, so a STRICT bit or AUTO fails.
+expected_branch = 3;
+if strcmp(cbwr,'DEFAULT'); expected_branch = 1; end
 keys = {'MKL_NUM_THREADS','OMP_NUM_THREADS','MKL_CBWR'};
 expected = {'1','1',expected_cbwr};
 % Linux procfs exposes the initial process environment, while getenv reads
@@ -25,18 +87,6 @@ for j = 1:numel(keys)
     if ~isempty(matches); launch{j} = matches{1}(numel(prefix)+1:end); end
     current{j} = getenv(keys{j});
 end
-% Count exact argument tokens from the actual MATLAB process, not the
-% workflow's requested options. Do not persist the raw command line.
-fid = fopen('/proc/self/cmdline','rb');
-assert(fid >= 0, 'MATLAB process command line unavailable');
-cmdline = fread(fid,Inf,'*uint8').';
-fclose(fid);
-assert(~isempty(cmdline) && cmdline(end)==0, 'Malformed MATLAB process command line');
-argv = strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
-assert(~isempty(argv{1}), 'Missing MATLAB executable argument');
-argv = argv(2:end);
-single_count = sum(strcmp(argv,'-singleCompThread'));
-batch_count = sum(strcmp(argv,'-batch'));
 threads = maxNumCompThreads;
 fid = fopen(fullfile(root,'out','original_cpu.txt'),'a');
 assert(fid >= 0, 'Cannot record MATLAB entry environment');
@@ -47,12 +97,18 @@ end
 fprintf(fid,'MATLAB entry maxNumCompThreads=%d\n',threads);
 fprintf(fid,'MATLAB entry argv -singleCompThread count=%d\n',single_count);
 fprintf(fid,'MATLAB entry argv -batch count=%d\n',batch_count);
+fprintf(fid,'MATLAB entry argv -r count=%d\n',r_count);
+fprintf(fid,'MATLAB entry argv -batch command=%s\n',batch_command);
 fclose(fid);
 assert(isequal(launch,expected), 'Initial MATLAB process environment mismatch');
-assert(isequal(current,expected), 'Current MATLAB process environment mismatch');
+% Owner-approved gate (29 Nov): current getenv MKL_NUM_THREADS is recorded but
+% not required. The loaded MKL provider must report one thread instead, below.
+assert(isequal(current(2:3),expected(2:3)), 'Current MATLAB process environment mismatch');
 assert(threads == 1, 'A single computational thread is required at entry');
 assert(single_count == 1, 'Exactly one -singleCompThread argument required');
 assert(batch_count == 1, 'Exactly one -batch argument required');
+assert(r_count == 0, 'The -r startup route is not allowed');
+assert(strcmp(batch_command,'MATCH'), 'The -batch command is not the pinned helper form');
 assert(exist('OCTAVE_VERSION','builtin') == 0, 'MathWorks MATLAB required');
 assert(strcmp(version('-release'),'2026b'), 'MATLAB R2026b required');
 assert(contains(version,'(R2026b) Update 1'), 'R2026b Update 1 required');
@@ -61,6 +117,20 @@ warning('off','backtrace');
 warning('on','verbose');
 stats = ver('stats');
 assert(~isempty(stats), 'Statistics and Machine Learning Toolbox required');
+
+% Read-only effective MKL query of the already loaded provider, pinned
+% byte-identical probe; no setter is called and nothing is linked against MKL.
+probe_dir = fullfile(tempdir,'yale36_effective_mkl_probe');
+if ~exist(probe_dir,'dir'); mkdir(probe_dir); end
+mex('-R2018a','-ldl','-outdir',probe_dir,'-output','mkl_probe',fullfile(root,'mkl_probe.c'));
+addpath(probe_dir);
+assert(strcmp(which('mkl_probe'),fullfile(probe_dir,['mkl_probe.',mexext])), 'Unexpected MKL probe');
+outdir = fullfile(root,'out');
+mkl_probe(matlabroot,fullfile(outdir,'mkl_before.tsv'));
+% Pre-call gate (D3 hold, 29 Nov): CPM's shared validator decides on the complete
+% before phase (headers, constants, queries, symbols, digests, identities, backend
+% records, failure markers, thread limits and CBWR) ahead of the first original call.
+run_effective_gate(root,'before',outdir,cbwr);
 
 fixtures = fullfile(root,'..','fixtures');
 upstream = fullfile(root,'upstream');
@@ -87,7 +157,6 @@ end
 
 scenarios = {'baseline','clean','severe_outlier','rescaled','reversed','47_subjects'};
 profiles = {'main','ohbm','partial-pearson','partial-spearman','ridge-compat','pca'};
-outdir = fullfile(root,'out');
 if ~exist(outdir,'dir'); mkdir(outdir); end
 
 provenance = struct();
@@ -100,6 +169,9 @@ provenance.lapack = version('-lapack');
 provenance.max_computation_threads = threads;
 provenance.argv_single_comp_thread_count = single_count;
 provenance.argv_batch_count = batch_count;
+provenance.argv_r_count = r_count;
+provenance.argv_argc = numel(argv)+1;
+provenance.argv_batch_command = batch_command;
 provenance.initial_mkl_num_threads = launch{1};
 provenance.initial_omp_num_threads = launch{2};
 provenance.initial_mkl_cbwr = launch{3};
@@ -109,6 +181,8 @@ provenance.public_commit = getenv('GITHUB_SHA');
 provenance.public_ref = getenv('GITHUB_REF');
 provenance.run_attempt = getenv('GITHUB_RUN_ATTEMPT');
 provenance.mkl_num_threads = getenv('MKL_NUM_THREADS');
+provenance.effective_mkl_gate = 'shared_validator_precall_postcall_v2';
+provenance.expected_mkl_cbwr_branch = expected_branch;
 provenance.omp_num_threads = getenv('OMP_NUM_THREADS');
 provenance.rng_algorithm = 'twister';
 provenance.fold_policy = 'loo_sorted_training_subject_order_output';
@@ -158,6 +232,10 @@ for si = 1:numel(scenarios)
     end
 end
 assert(total == 36, 'Original 36-case run is incomplete');
+mkl_probe(matlabroot,fullfile(outdir,'mkl_after.tsv'));
+% Post-call gate: the same validator on both phases (provider, identity and bytes
+% unchanged across phases; effective profile matched before and after).
+run_effective_gate(root,'after',outdir,cbwr);
 provenance.completed_case_count = total;
 write_json(fullfile(outdir,'provenance.json'),provenance);
 end
@@ -240,6 +318,31 @@ for fi = 1:numel(names)
     out.fields.(name) = words(:)';
     out.word_count = out.word_count + numel(words);
 end
+end
+
+function run_effective_gate(root,phase,outdir,cbwr)
+% Fail closed unless effective_gate.py (CPM's pinned hash_loaded.py functions, no
+% second parser) writes exactly its match line. Python runs as a child process
+% without MATLAB's library path; it reads the probe records and touches no MKL.
+gate = fullfile(root,'effective_gate.py');
+names = struct('before','precall_gate.txt','after','postcall_gate.txt');
+matches = struct('before','PRECALL_EFFECTIVE_PROFILE_MATCH','after','POSTCALL_EFFECTIVE_PROFILE_MATCH');
+verdict = fullfile(outdir,names.(phase));
+if exist(verdict,'file'); delete(verdict); end
+command = sprintf('/usr/bin/env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I -B %s %s %s %s', ...
+    shell_word(gate),phase,shell_word(outdir),cbwr);
+[status,message] = system(command);
+fprintf('%s',message);
+fid = fopen(verdict,'rb');
+assert(fid >= 0, 'Effective MKL %s gate wrote no verdict',phase);
+text = fread(fid,Inf,'*uint8').';
+fclose(fid);
+assert(status == 0 && isequal(text,uint8([matches.(phase) newline])), ...
+    'Effective MKL %s gate refused',phase);
+end
+
+function word = shell_word(text)
+word = ['''' strrep(text,'''','''\''''') ''''];
 end
 
 function write_json(path,record)
