@@ -22,7 +22,7 @@ jobs:
           pack=json.loads((root/'pack-manifest.json').read_text())
           assert pack['patient_data_included'] is False
           for name, digest in pack['scenarios']['baseline']['files_sha256'].items():
-              p=root/'fixtures'/'baseline'/name
+              p=root/'pack_fixtures'/'baseline'/name
               assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==digest, name
           print('Synthetic baseline fixture hash verification PASS')
           PY

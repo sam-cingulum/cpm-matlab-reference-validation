@@ -18,7 +18,7 @@ result = struct('runtime','MathWorks MATLAB','release',version('-release'),...
     'tolerance',tol0,'binary_search_steps',maxsteps,'cases',struct([]));
 for sc = 1:numel(scenarios)
     scenario = scenarios{sc};
-    fixture = fullfile(root,'fixtures',scenario);
+    fixture = fullfile(root,'pack_fixtures',scenario);
     load(fullfile(fixture,'cohort.mat'),'all_mats','all_behav');
     load(fullfile(fixture,'pca-targets.mat'),'multi_behav');
     n = size(all_mats,3);

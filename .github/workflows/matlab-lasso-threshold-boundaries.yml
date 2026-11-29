@@ -23,7 +23,7 @@ jobs:
           assert manifest['patient_data_included'] is False
           for case in ('baseline','rescaled','severe_outlier'):
             for name,digest in manifest['scenarios'][case]['files_sha256'].items():
-              f=root/'fixtures'/case/name
+              f=root/'pack_fixtures'/case/name
               assert f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest()==digest,(case,name)
           print('Synthetic-only source hash verification PASS')
           PY

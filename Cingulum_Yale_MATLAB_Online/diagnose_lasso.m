@@ -7,8 +7,8 @@ if exist('OCTAVE_VERSION','builtin') ~= 0
     error('Genuine MATLAB required');
 end
 root = fileparts(mfilename('fullpath'));
-load(fullfile(root,'fixtures','baseline','cohort.mat'),'all_mats','all_behav');
-load(fullfile(root,'fixtures','baseline','pca-targets.mat'),'multi_behav');
+load(fullfile(root,'pack_fixtures','baseline','cohort.mat'),'all_mats','all_behav');
+load(fullfile(root,'pack_fixtures','baseline','pca-targets.mat'),'multi_behav');
 N = size(all_mats,3);
 assert(N == 48);
 E = size(all_mats,1) * (size(all_mats,1)-1) / 2;
