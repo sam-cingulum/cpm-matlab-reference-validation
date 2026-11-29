@@ -31,7 +31,7 @@ def only(os_name, arm, model, count=None):
 class ScoringTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Scoring reads 30 jobs per call; shrink the kernel word counts (the dicts are shared
+        # Scoring reads 78 jobs per call; shrink the kernel word counts (the dicts are shared
         # with arm_receipt and compare_arms) so the synthetic trees stay small.
         cls.saved = (dict(a.INPUTS), dict(a.OUTPUTS))
         a.INPUTS.update({k: 64 for k in a.INPUTS})
@@ -428,6 +428,73 @@ class ScoringTest(unittest.TestCase):
                                  capture_output=True, text=True, cwd=here)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("UNSCORED", bad.stderr)
+
+    def passing_receipts(self, tmp):
+        """A genuine passing receipt per arm, built by the real receipt code from the synthetic job."""
+        fixture = tar.ReceiptTest("test_arms").fixture
+        receipts = {}
+        for arm in a.ARMS:
+            directory = pathlib.Path(tmp)/arm
+            directory.mkdir()
+            fixture(directory, arm).rename(directory/"job.log")
+            receipts[arm] = sr.job_receipt(directory, arm, VALIDATOR)
+        return receipts
+
+    def test_arm_gate_branches(self):
+        """Every clause of arm_gate, one field flipped at a time from a passing receipt, exact gate string each time."""
+        def flipped(receipt, **changes):
+            copy = json.loads(json.dumps(receipt))
+            for key, value in changes.items():
+                if key.startswith("job_log."):
+                    copy["job_log"][key.split(".", 1)[1]] = value
+                else:
+                    copy[key] = value
+            return copy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipts = self.passing_receipts(tmp)
+        uninstrumented, query, verbose = (receipts[arm] for arm in ("uninstrumented", "query-only", "verbose-only"))
+        # The unflipped receipts pass, each with its own gate.
+        self.assertEqual({arm: sr.arm_gate(arm, receipts[arm]) for arm in a.ARMS},
+                         {"uninstrumented": "REPEAT_EXACT", "query-only": "QUERY_GATE_MATCH", "verbose-only": "VERBOSE_BACKUP_COMPLETE"})
+        self.assertEqual(sr.PASSING_GATES, {"uninstrumented": "REPEAT_EXACT", "query-only": "QUERY_GATE_MATCH",
+                                            "verbose-only": "VERBOSE_BACKUP_COMPLETE"})
+        for arm in a.ARMS:
+            base = receipts[arm]
+            # Receipt status: anything but the exact-repeat diagnostic names itself, first.
+            for status in ("INCOMPLETE_OR_INVALID", "REPEAT_MISMATCH", "EXACT_REPEAT_DIAGNOSTIC_X"):
+                self.assertEqual(sr.arm_gate(arm, flipped(base, status=status)), "RECEIPT_" + status, (arm, status))
+            # Startup controls: any value but a match fails, in every arm.
+            for value in ("STRICT_CONTROLS_FAIL", "", None):
+                self.assertEqual(sr.arm_gate(arm, flipped(base, strict_startup=value)), "STARTUP_CONTROLS_FAIL", (arm, value))
+            # Order: the receipt status wins over the startup controls.
+            self.assertEqual(sr.arm_gate(arm, flipped(base, status="INCOMPLETE_OR_INVALID", strict_startup="X")),
+                             "RECEIPT_INCOMPLETE_OR_INVALID")
+        # query-only: provider qualified, then the effective profile.
+        for value in (a.UNQUALIFIED, "OTHER", None):
+            self.assertEqual(sr.arm_gate("query-only", flipped(query, provider=value)), "PROVIDER_UNQUALIFIED", value)
+        for value in (a.hl.PROFILE_MISMATCH, a.UNQUALIFIED_PROFILE, "OTHER", None):
+            self.assertEqual(sr.arm_gate("query-only", flipped(query, effective_profile=value)), "EFFECTIVE_PROFILE_MISMATCH", value)
+        # Order: controls, then provider, then profile.
+        self.assertEqual(sr.arm_gate("query-only", flipped(query, provider=a.UNQUALIFIED, effective_profile="OTHER")), "PROVIDER_UNQUALIFIED")
+        self.assertEqual(sr.arm_gate("query-only", flipped(query, strict_startup="X", provider=a.UNQUALIFIED)), "STARTUP_CONTROLS_FAIL")
+        # The query fields mean nothing to the other arms, and the verbose log means nothing to query-only.
+        self.assertEqual(sr.arm_gate("uninstrumented", flipped(uninstrumented, provider="X", effective_profile="Y")), "REPEAT_EXACT")
+        self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, provider="X", effective_profile="Y")), "VERBOSE_BACKUP_COMPLETE")
+        self.assertEqual(sr.arm_gate("query-only", flipped(query, **{"job_log.status": "VERBOSE_NTHR_INCOMPLETE"})), "QUERY_GATE_MATCH")
+        # verbose-only: awaiting log, coverage, every NThr:1.
+        self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, **{"job_log.status": "AWAITING_AUTHENTICATED_JOB_LOG"})),
+                         "AWAITING_AUTHENTICATED_JOB_LOG")
+        for value in ("VERBOSE_NTHR_INCOMPLETE", "QUIET_LOG_OBSERVED", "OTHER"):
+            self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, **{"job_log.status": value})), "VERBOSE_BACKUP_INCOMPLETE", value)
+        self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, **{"job_log.all_reported_NThr_one": False})), "VERBOSE_BACKUP_INCOMPLETE")
+        self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, **{"job_log.status": "VERBOSE_NTHR_INCOMPLETE",
+                                                                         "job_log.all_reported_NThr_one": False})),
+                         "VERBOSE_BACKUP_INCOMPLETE")
+        # Order: controls first, then the awaiting log.
+        self.assertEqual(sr.arm_gate("verbose-only", flipped(verbose, strict_startup="X",
+                                                              **{"job_log.status": "AWAITING_AUTHENTICATED_JOB_LOG"})),
+                         "STARTUP_CONTROLS_FAIL")
 
 
 if __name__ == "__main__":
