@@ -1,4 +1,4 @@
-name: "MATLAB R2026b V1427 V1428 effective MKL diagnostic"
+name: "MATLAB R2026b V1427 V1428 effective MKL diagnostic (step b: warm-up, pinned build, replicas)"
 on:
   workflow_dispatch:
 permissions:
@@ -14,6 +14,10 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         arm: [uninstrumented, query-only, verbose-only]
+        # A hosted runner's CPU cannot be chosen: three replicas per arm and OS, each refusing an
+        # unapproved CPU before MATLAB. score_replicas.py scores the lowest-numbered approved
+        # replica per (os, arm) by its preregistered rule; none is ever rerun.
+        replica: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -26,7 +30,7 @@ jobs:
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
           mkdir -p "$d/out"
-          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
+          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
             echo "Rejected unapproved CPU $model" >&2
@@ -44,6 +48,11 @@ jobs:
           file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
           test -n "$file"
           echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          # The one MKL build the rulings cover (inventory run 46253901459, both OS); the probe
+          # and hash_loaded.py pin the same bytes in process.
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
           actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
           setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
           run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
@@ -54,7 +63,7 @@ jobs:
           real_matlab="$(readlink -f "$(command -v matlab)")"
           test -x "$real_matlab"
           case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
-          { sha256sum "$file" "$setup_bundle" "$run_bundle" "$helper" "$real_matlab"; printf 'executable=%s\nMKL_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nMKL_CBWR=%s\n' "$real_matlab" "$MKL_NUM_THREADS" "$OMP_NUM_THREADS" "$MKL_CBWR"; } >> "$d/out/identity.txt"
+          { sha256sum "$file" "$mkl" "$setup_bundle" "$run_bundle" "$helper" "$real_matlab"; printf 'executable=%s\nMKL_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nMKL_CBWR=%s\n' "$real_matlab" "$MKL_NUM_THREADS" "$OMP_NUM_THREADS" "$MKL_CBWR"; } >> "$d/out/identity.txt"
           printf 'CPM_REAL_MATLAB=%s\n' "$real_matlab" >> "$GITHUB_ENV"
       - name: Identical startup, uninstrumented or read-only query
         id: action_quiet
@@ -80,14 +89,14 @@ jobs:
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
-          python3 "$d/hash_loaded.py" "$d/out"
+          python3 -B "$d/hash_loaded.py" "$d/out"
       - name: Record arm-specific receipt
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
-          python3 "$d/arm_receipt.py" "$d/out" '${{ matrix.arm }}' --write "$d/out/arm_receipt.json"
+          python3 -B "$d/arm_receipt.py" "$d/out" '${{ matrix.arm }}' --write "$d/out/arm_receipt.json"
       - name: Preserve diagnostic evidence even if entry failed
         if: always()
         shell: bash
@@ -100,7 +109,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: v1427-v1428-effective-mkl-${{ matrix.os }}-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          name: v1427-v1428-effective-mkl-${{ matrix.os }}-${{ matrix.arm }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
           path: Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/out
           if-no-files-found: error
           retention-days: 90

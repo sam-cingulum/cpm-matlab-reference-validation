@@ -33,18 +33,54 @@ marks raw-job-log evidence as pending until acquisition. A valid exact
 repeat receipt, mapped provider or exact cross-arm result does not alone
 qualify MATLAB startup or any numerical certification.
 
-Effective profile (owner decision 29 Nov 2026): the query-only arm reads,
-from the same mapped provider before the first kernel and after the last,
-MKL_Get_Max_Threads, MKL_Domain_Get_Max_Threads for BLAS and LAPACK, and
-MKL_CBWR_Get with MKL_CBWR_BRANCH and MKL_CBWR_ALL (exact case-sensitive C
-API, getters only, no setters; declarations and constants from the pinned
-mkl_service.h and mkl_types.h). hash_loaded.py writes effective_profile.txt:
-EFFECTIVE_PROFILE_MATCH only if every thread limit is 1 and both CBWR values
-equal the job profile in both phases (COMPATIBLE = 3; DEFAULT, MKL_CBWR
-unset, = MKL_CBWR_BRANCH_OFF 1; AUTO, STRICT bits or error codes fail). It
-exits 1 when provider evidence is unqualified. This in-process proof
-replaces the MATLAB current getenv requirement; the initial procfs
-environment must still match exactly.
+Effective profile (owner rulings 29 Nov 2026, step (b); this suite is edited in
+place, so the v1427/v1428 workflow and probe files are the same paths as gate A.
+Gate A run 46219940834 stays spent and nothing here reruns it):
+
+- CBWR: the gate requires the effective mode the loaded MKL reports in-process.
+  MKL_CBWR_Get(MKL_CBWR_BRANCH) and MKL_CBWR_Get(MKL_CBWR_ALL) are recorded raw
+  and must both equal MKL_CBWR_AUTO = 2 (mkl_types.h:138; BRANCH_OFF 1 :137,
+  COMPATIBLE 3 :139), before and after. The job label (COMPATIBLE, or None for
+  MKL_CBWR unset) is only a label; the verdict no longer depends on it. Any
+  other effective mode, including COMPATIBLE 3, fails closed. The CPU must also
+  be an approved model (AMD EPYC 7763 or 9V45), checked from identity.txt.
+- Threads: the internal getters mkl_serv_get_max_threads,
+  mkl_serv_domain_get_max_threads (BLAS 1, LAPACK 5) and mkl_serv_get_dynamic,
+  read in-process, getters only, before and after. Every thread value must be 1;
+  dynamic is recorded, must be 0 or 1, and must not change between phases. Never
+  any setter. MKL_VERBOSE NThr:1 per call and maxNumCompThreads = 1 are backup
+  evidence only. ABI evidence: on the local oneMKL 2026.0 the domain argument is
+  passed by value (libmkl_intel_thread.so.3 reads %edi) and mkl_serv_get_max_threads
+  is the same function with domain -1. MATLAB's own 2025.3 runtime was not
+  checkable offline; the first dispatch is therefore also the first ABI test.
+- Pinned build: the provider is bin/glnxa64/mkl.so with size 59532072, SHA-256
+  afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04 (identical on
+  both OS in the 46253901459 inventory) and a version string containing
+  "Version 2025.3-Product Build 20251007". Any other build fails closed.
+- Warm-up: the same warm-up is run in every arm before the before-probe (stage
+  after_warmup, query-only: before the MEX is compiled and probed). Tier 4 is the
+  ruled 4x4 A*B, A\b and chol; tier 64 repeats them at 64x64 in case MATLAB keeps
+  tiny products to itself (an addition to the ruling). The words are saved
+  (warm4-*.bin, warm64-*.bin) and compared across arms.
+- Replicas and scoring: one dispatch runs three replicas of each arm on each OS
+  (18 jobs). Each job refuses early on an unapproved CPU or a mkl.so that does not
+  match the pin. score_replicas.py applies the preregistered rule written in its
+  docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
+  whatever its outcome, the others are recorded, nothing is rerun.
+- Records (not verdicts): effective_records.txt holds the raw CBWR values of both
+  phases and is bound byte for byte in the receipt. The receipt field
+  hypothesis_records (RECORD_ONLY_NOT_A_VERDICT) restates, for H1 to H3, the
+  requested MKL_CBWR environment, native getenv, raw effective CBWR before and
+  after and whether it changed, the version string, MKL_VERBOSE CNR tokens, the
+  first call, banners and the warm-up call count.
+
+hash_loaded.py writes effective_profile.txt: EFFECTIVE_PROFILE_MATCH only if all
+thread getters are 1 and both CBWR values are AUTO in both phases, on the pinned
+build; EFFECTIVE_PROFILE_MISMATCH otherwise. It exits 1 when provider evidence
+is unqualified. The probe honours provider_digest's return value and records
+noload_unavailable instead of calling a getter when a library could not be
+re-opened without loading. This in-process proof replaces the MATLAB current
+getenv requirement; the initial procfs environment must still match exactly.
 
 Probe evidence required by D3's review (29 Nov 2026), all from the same
 mapped provider and all fail-closed in hash_loaded.py:
@@ -118,13 +154,29 @@ mapped provider and all fail-closed in hash_loaded.py:
   reproduces what hash_loaded.py wrote; test_arm_receipt.py runs every one
   of those cases through a full receipt in both phases.
 
+Earlier runs: their COMPATIBLE and DEFAULT labels (words unchanged, no frozen
+file edited) carry a written note in EARLIER_RUNS_NOTE.md: the effective mode in
+those runs was AUTO.
+
+Yale copy list (the gate is Yale's own to re-pin; byte copies from the merged
+main): mkl_probe.c and hash_loaded.py into yale36_original_only/, the matching
+VALIDATOR_SHA256 in effective_gate.py, workflow pins and private file lists, and
+the same effective_warmup (run_effective_mkl.m, same inputs) before Yale's
+before-probe. The Yale expectations change: the profile is thread getters 1 and
+effective AUTO (job label COMPATIBLE or None), the pinned mkl.so, internal
+mkl_serv_* query names, constants rows BRANCH_OFF/AUTO/COMPATIBLE, unqualified_record
+rows and the new effective_records.txt.
+
 The probe has not yet run on genuine MATLAB: no workflow carrying it has
 been dispatched, so its behaviour against MathWorks' bundled MKL is
 unverified until the first run.
 
 Local synthetic checks, each also under python3 -O: python3
 test_arm_receipt.py -v, python3 test_hash_loaded.py -v, and python3
-test_probe_abi.py -v (needs a C compiler; mock providers only).
+test_probe_abi.py -v (needs a C compiler; mock providers only; set TMPDIR to a
+tmpfs or ext4 directory, since on btrfs the device numbers of stat and
+/proc/self/maps differ and every provider reads as missing), and python3
+test_score_replicas.py -v.
 probe_cases.py holds the cases the first two share.
 No frozen holdout data is used. No genuine runtime results are claimed
 before dispatch and independent custody review.

@@ -1,0 +1,217 @@
+"""The preregistered replica scoring rule, on synthetic job trees."""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import arm_receipt as a
+import score_replicas as sr
+import test_arm_receipt as tar
+
+VALIDATOR = tar.VALIDATOR
+
+C7763 = "AMD EPYC 7763 64-Core Processor"
+C9V45 = "AMD EPYC 9V45 96-Core Processor"
+BAD = "AMD EPYC 9V74 96-Core Processor"
+XEON = "Intel(R) Xeon(R) 6975P-C"
+
+
+def identity_text(os_name, arm, replica, model, run="46300000000", head="a" * 40):
+    return (f"run={run}\nattempt=1\nref=refs/heads/main\nhead={head}\njob=startup-only\nos={os_name}\n"
+            f"arm={arm}\nreplica={replica}\nArchitecture:   x86_64\nModel name:   {model}\n")
+
+
+class ScoringTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Scoring reads 18 jobs per call; shrink the kernel word counts (the dicts are shared
+        # with arm_receipt and compare_arms) so the synthetic trees stay small.
+        cls.saved = (dict(a.INPUTS), dict(a.OUTPUTS))
+        a.INPUTS.update({k: 64 for k in a.INPUTS})
+        a.OUTPUTS.update({"gemm": 64, "dot": 1, "qr-q": 64, "qr-r": 64, "chol": 64})
+
+    @classmethod
+    def tearDownClass(cls):
+        a.INPUTS.update(cls.saved[0])
+        a.OUTPUTS.update(cls.saved[1])
+
+    def tree(self, root, models, ran=None):
+        """models[(os, arm, replica)] -> CPU model. A job on an unapproved model only has
+        identity.txt (the workflow refuses it before MATLAB); the others run in full."""
+        fixture = tar.ReceiptTest("test_arms").fixture
+        for os_name in sr.OSES:
+            for arm in a.ARMS:
+                for replica in range(1, sr.REPLICAS + 1):
+                    model = models.get((os_name, arm, replica), C7763)
+                    directory = root/f"{os_name}-{arm}-r{replica}"
+                    directory.mkdir()
+                    if sr.compare_arms.APPROVED_CPU.fullmatch(model) and (ran is None or (os_name, arm, replica) in ran):
+                        job = fixture(directory, arm)
+                        job.rename(directory/"job.log")
+                    (directory/"identity.txt").write_text(identity_text(os_name, arm, replica, model))
+        return root
+
+    def score(self, models, **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), models, **kwargs)
+            return sr.score(root, VALIDATOR)
+
+    def scored(self, result, os_name):
+        return {arm: result["os"][os_name]["arms"][arm]["scored_replica"] for arm in a.ARMS}
+
+    def test_all_approved_scores_replica_one_and_records_the_rest(self):
+        result = self.score({})
+        for os_name in sr.OSES:
+            self.assertEqual(self.scored(result, os_name), {arm: 1 for arm in a.ARMS})
+            arms = result["os"][os_name]["arms"]
+            self.assertEqual(arms["query-only"]["gate"], "QUERY_GATE_MATCH")
+            self.assertEqual(arms["verbose-only"]["gate"], "VERBOSE_BACKUP_COMPLETE")
+            self.assertEqual(arms["uninstrumented"]["gate"], "REPEAT_EXACT")
+            self.assertEqual({k: v["verdict"] for k, v in result["os"][os_name]["side_effects"].items()},
+                             {"query-only": "NO_OBSERVED_WORD_EFFECT", "verbose-only": "NO_OBSERVED_WORD_EFFECT"})
+            self.assertEqual(result["os"][os_name]["side_effects"]["query-only"]["baseline_replica"], 1)
+        table = result["replica_table"]
+        self.assertEqual(len(table), 2 * 3 * sr.REPLICAS)
+        self.assertEqual(sum(r["scored"] for r in table), 2 * 3)
+        self.assertTrue(all(r["approved"] and r["matlab_ran"] for r in table))
+        self.assertEqual(result["classification"], "DIAGNOSTIC_ONLY")
+
+    def test_lowest_numbered_approved_replica_is_scored(self):
+        models = {("ubuntu-22.04", "query-only", 1): BAD, ("ubuntu-22.04", "query-only", 2): XEON,
+                  ("ubuntu-24.04", "uninstrumented", 1): C9V45,
+                  ("ubuntu-24.04", "verbose-only", 1): BAD}
+        result = self.score(models)
+        self.assertEqual(self.scored(result, "ubuntu-22.04"), {"uninstrumented": 1, "query-only": 3, "verbose-only": 1})
+        self.assertEqual(self.scored(result, "ubuntu-24.04"), {"uninstrumented": 1, "query-only": 1, "verbose-only": 2})
+        rows = {(r["os"], r["arm"], r["replica"]): r for r in result["replica_table"]}
+        self.assertEqual((rows["ubuntu-22.04", "query-only", 1]["approved"], rows["ubuntu-22.04", "query-only", 1]["matlab_ran"]),
+                         (False, False))
+        self.assertEqual(rows["ubuntu-22.04", "query-only", 2]["cpu_model"], XEON)
+        self.assertEqual([r["replica"] for r in rows.values() if r["scored"] and r["os"] == "ubuntu-22.04" and r["arm"] == "query-only"], [3])
+        # Unscored but approved replicas are still listed with their CPU.
+        self.assertFalse(rows["ubuntu-22.04", "query-only", 3]["approved"] and not rows["ubuntu-22.04", "query-only", 3]["scored"])
+
+    def test_no_approved_replica_means_no_scored_job(self):
+        models = {("ubuntu-22.04", "query-only", r): BAD for r in (1, 2, 3)}
+        result = self.score(models)
+        arm = result["os"]["ubuntu-22.04"]["arms"]["query-only"]
+        self.assertEqual((arm["scored_replica"], arm["gate"]), (None, "NO_APPROVED_CPU_JOB"))
+        self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NO_SCORED_JOB")
+        self.assertEqual(result["os"]["ubuntu-22.04"]["arms"]["verbose-only"]["scored_replica"], 1)
+
+    def test_a_failed_scored_job_is_not_replaced(self):
+        # Replica 1 is approved but its MATLAB run produced nothing usable; replicas 2 and 3 are perfect.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            broken = root/"ubuntu-22.04-query-only-r1"
+            (broken/"entry.txt").write_text("arm=query-only\n")
+            result = sr.score(root, VALIDATOR)
+            arm = result["os"]["ubuntu-22.04"]["arms"]["query-only"]
+            self.assertEqual((arm["scored_replica"], arm["gate"]), (1, "RECEIPT_INCOMPLETE_OR_INVALID"))
+            self.assertEqual(result["os"]["ubuntu-22.04"]["side_effects"]["query-only"]["verdict"], "NOT_COMPARABLE")
+            # An outcome, good or bad, never moves the selection: it reads identity.txt alone.
+            for path in broken.iterdir():
+                if path.name != "identity.txt":
+                    path.unlink()
+            self.assertEqual(self.scored(sr.score(root, VALIDATOR), "ubuntu-22.04")["query-only"], 1)
+
+    def test_baseline_has_the_same_cpu_model_as_the_instrument(self):
+        models = {("ubuntu-22.04", "uninstrumented", 1): C7763, ("ubuntu-22.04", "query-only", 1): C9V45,
+                  ("ubuntu-22.04", "uninstrumented", 2): C9V45, ("ubuntu-22.04", "verbose-only", 1): C7763}
+        result = self.score(models)
+        effects = result["os"]["ubuntu-22.04"]["side_effects"]
+        self.assertEqual((effects["query-only"]["baseline_replica"], effects["query-only"]["cpu_model"]), (2, C9V45))
+        self.assertEqual(effects["verbose-only"]["baseline_replica"], 1)
+        self.assertEqual(effects["query-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
+        # No uninstrumented replica on the instrument's model at all.
+        models = {("ubuntu-22.04", "query-only", 1): C9V45}
+        models.update({("ubuntu-22.04", "uninstrumented", r): C7763 for r in (1, 2, 3)})
+        effects = self.score(models)["os"]["ubuntu-22.04"]["side_effects"]
+        self.assertEqual(effects["query-only"], {"verdict": "NO_SAME_CPU_BASELINE", "cpu_model": C9V45})
+        self.assertEqual(effects["verbose-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
+
+    def test_word_effects_are_attributed_to_the_instrument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            for rep in (1, 2):
+                (root/"ubuntu-24.04-query-only-r1"/f"dot-r{rep}.bin").write_bytes(bytes.fromhex("0000000000000080"))
+            effects = sr.score(root, VALIDATOR)["os"]["ubuntu-24.04"]["side_effects"]
+            self.assertEqual(effects["query-only"]["verdict"], "WORD_EFFECT_OBSERVED")
+            self.assertEqual(effects["query-only"]["words_equal"]["dot"], [0, 1])
+            self.assertEqual(effects["verbose-only"]["verdict"], "NO_OBSERVED_WORD_EFFECT")
+
+    def test_a_missing_replica_is_listed_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {})
+            import shutil
+            shutil.rmtree(root/"ubuntu-22.04-query-only-r1")
+            result = sr.score(root, VALIDATOR)
+            self.assertEqual(self.scored(result, "ubuntu-22.04")["query-only"], 2)
+            row = [r for r in result["replica_table"] if (r["os"], r["arm"], r["replica"]) == ("ubuntu-22.04", "query-only", 1)][0]
+            self.assertEqual(row, {"os": "ubuntu-22.04", "arm": "query-only", "replica": 1, "present": False})
+
+    def test_refusals(self):
+        def mutate(edit):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self.tree(pathlib.Path(tmp), {})
+                edit(root)
+                with self.assertRaises(ValueError):
+                    sr.score(root, VALIDATOR)
+        import shutil
+        mutate(lambda r: shutil.copytree(r/"ubuntu-22.04-query-only-r1", r/"duplicate"))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 1, C7763, run="46300000001")))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 1, C7763, head="b" * 40)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 4, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 0, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "query-only", 1, C7763 + " ")))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-20.04", "query-only", 1, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").write_text(
+            identity_text("ubuntu-22.04", "other-arm", 1, C7763)))
+        mutate(lambda r: (r/"ubuntu-22.04-query-only-r1"/"identity.txt").unlink())
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+            sr.score(pathlib.Path(tmp), VALIDATOR)
+
+    def test_cpu_model_is_judged_exactly(self):
+        for model, approved in ((C7763, True), (C9V45, True), ("AMD EPYC 7763", True), ("AMD EPYC 7763 64-Core Processor", True),
+                                ("AMD EPYC 7763x", False), ("AMD EPYC 9V74 96-Core Processor", False),
+                                ("AMD EPYC 77630", False), ("AMD EPYC 7763 64-Core Processor; Intel", False),
+                                ("Intel(R) Xeon(R) 6975P-C", False), ("amd epyc 7763", False)):
+            with self.subTest(model=model):
+                self.assertEqual(sr.compare_arms.APPROVED_CPU.fullmatch(model) is not None, approved)
+
+    def test_cli_writes_deterministic_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp)/"jobs" if (pathlib.Path(tmp)/"jobs").mkdir() is None else None, {})
+            target = pathlib.Path(tmp)/"scoring.json"
+            here = pathlib.Path(__file__).resolve().parent
+            for options in ([], ["-O"]):
+                run = subprocess.run([sys.executable, "-B", *options, str(here/"score_replicas.py"), str(root), "--write", str(target)],
+                                     capture_output=True, text=True, cwd=here)
+                # The CLI uses the real pinned build, which the synthetic fixtures cannot meet (their
+                # qualified summaries then claim too much, so the query receipt is invalid); it must
+                # still write a complete, parseable scoring.
+                self.assertEqual(run.returncode, 0, run.stderr)
+                first = target.read_bytes()
+                parsed = json.loads(first)
+                self.assertEqual(parsed["replicas"], 3)
+                self.assertEqual(self.scored(parsed, "ubuntu-22.04"), {arm: 1 for arm in a.ARMS})
+                self.assertEqual(parsed["os"]["ubuntu-22.04"]["arms"]["query-only"]["gate"], "RECEIPT_INCOMPLETE_OR_INVALID")
+                run = subprocess.run([sys.executable, "-B", *options, str(here/"score_replicas.py"), str(root), "--write", str(target)],
+                                     capture_output=True, text=True, cwd=here)
+                self.assertEqual(target.read_bytes(), first)
+            bad = subprocess.run([sys.executable, "-B", str(here/"score_replicas.py"), str(pathlib.Path(tmp)/"empty"), "--write", str(target)],
+                                 capture_output=True, text=True, cwd=here)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("UNSCORED", bad.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
