@@ -105,6 +105,14 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   (PREFLIGHT_ABI_OK plus the sha256 of each file). preflight_check.py judges them with the gate's own
   structural validator; the arm receipt binds them and the provider must be the one MATLAB then used.
   Local limit: mock providers only (the real mkl.so exists only in the job).
+- Static wrapper record (30 Nov 2026, record only): every query-only job, after the preflight and before MATLAB
+  starts, runs wrapper_static.sh in its own process (continue-on-error, 5-minute timeout, always exits 0): it only
+  reads MATLAB's libmwblas.so and libmwlapack.so with readelf, objdump and sha256sum and writes wrapper-static.txt
+  (needed libraries, dynamic symbols, relocations, and the first instructions of dgemm_ and ddot_ in libmwblas.so,
+  dgeqrf_ and dpotrf_ in libmwlapack.so). No MATLAB, no library load, nothing in the measured process: the receipt, the
+  scorer and compare_arms never read it. It gives gate B the real layout of the wrappers before the reviewed
+  wrapper-target proof (CPM_BACKEND_RULE WRAPPER_TO_PROVIDER, which fails closed until that proof exists) is written; the
+  in-MATLAB wrapper_target add-on is not in this dispatch (see the PR for why).
 - Records (not verdicts): effective_records.txt holds the raw CBWR values of both
   phases and is bound byte for byte in the receipt. The receipt field
   hypothesis_records (RECORD_ONLY_NOT_A_VERDICT) restates, for H1 to H3, the

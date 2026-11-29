@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
           mkdir -p "$d/out"
-          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" "$d/preflight.sh" "$d/preflight_check.py" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
+          { printf 'run=%s\nattempt=%s\nref=%s\nhead=%s\njob=%s\nos=%s\narm=%s\nreplica=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_JOB" '${{ matrix.os }}' '${{ matrix.arm }}' '${{ matrix.replica }}'; lscpu; uname -a; sha256sum "$d/run_effective_mkl.m" "$d/mkl_probe.c" "$d/hash_loaded.py" "$d/arm_receipt.py" "$d/compare_arms.py" "$d/score_replicas.py" "$d/preflight.sh" "$d/preflight_check.py" "$d/wrapper_static.sh" .github/workflows/matlab-r2026b-v1427-v1428-effective-mkl.yml; } > "$d/out/identity.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
             echo "Rejected unapproved CPU $model" >&2
@@ -90,6 +90,17 @@ jobs:
           # A standalone process (not MATLAB) dlopens bin/glnxa64/mkl.so and calls the same getters through
           # the same probe code; a crash, a dlopen failure or a wrong value refuses the job before MATLAB.
           bash "$d/preflight.sh" "$(dirname "$file")/../.." "$d/out"
+      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (query-only, record only)
+        if: matrix.arm == 'query-only'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          d=Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          # Only reads files with readelf/objdump in its own process: nothing is loaded or run, nothing reads
+          # the result, and it cannot fail the job. Facts for gate B's wrapper proof, not a verdict.
+          bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
       - name: Identical startup, uninstrumented or read-only query
         id: action_quiet
         if: matrix.arm != 'verbose-only'

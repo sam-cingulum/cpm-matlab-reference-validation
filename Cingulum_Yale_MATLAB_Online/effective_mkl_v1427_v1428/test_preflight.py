@@ -324,9 +324,34 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotRegex(steps[pre], r"(?m)^\s*(matlab|\S*/matlab)\s")
         self.assertIn('"$d/preflight.sh" "$d/preflight_check.py"', self.text)
 
-    def test_exactly_one_preflight_step_and_no_continue_on_error(self):
+    def test_exactly_one_preflight_step_and_continue_on_error_only_for_the_static_record(self):
         self.assertEqual(self.text.count("ABI preflight"), 1)
-        self.assertNotIn("continue-on-error", self.text)
+        steps = re.split(r"\n      - ", self.text)
+        names = [s.splitlines()[0] for s in steps]
+        self.assertEqual(self.text.count("continue-on-error"), 1)
+        static = [s for s in steps if "continue-on-error" in s]
+        self.assertEqual(len(static), 1)
+        self.assertIn("Static record of MATLAB's BLAS/LAPACK wrapper libraries", static[0].splitlines()[0])
+        self.assertNotIn("ABI preflight", static[0])
+
+    def test_static_wrapper_record_is_query_only_before_matlab_and_cannot_fail_the_job(self):
+        steps = re.split(r"\n      - ", self.text)
+        pre = next(i for i, s in enumerate(steps) if "ABI preflight" in s.splitlines()[0])
+        rec = next(i for i, s in enumerate(steps) if "Static record of MATLAB's BLAS/LAPACK" in s.splitlines()[0])
+        quiet = next(i for i, s in enumerate(steps) if "Identical startup, uninstrumented or read-only query" in s)
+        verbose = next(i for i, s in enumerate(steps) if "Identical startup, verbose-only" in s)
+        self.assertTrue(pre < rec < quiet < verbose)
+        step = steps[rec]
+        self.assertIn("if: matrix.arm == 'query-only'", step)
+        self.assertIn("continue-on-error: true", step)
+        self.assertRegex(step, r"timeout-minutes: [1-9]\b")
+        self.assertIn('bash "$d/wrapper_static.sh"', step)
+        self.assertNotIn("uses:", step)
+        self.assertNotRegex(step, r"(?m)^\s*(matlab|\S*/matlab)\s")
+        self.assertIn('"$d/wrapper_static.sh" .github', self.text)    # bound in identity.txt
+        # Nothing reads the record: not the receipt, not the scorer.
+        for name in ("arm_receipt.py", "score_replicas.py", "compare_arms.py", "hash_loaded.py", "preflight_check.py"):
+            self.assertNotIn("wrapper-static", (REPO/"Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428"/name).read_text(), name)
 
 
 if __name__ == "__main__":
