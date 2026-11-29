@@ -246,6 +246,24 @@ class ScoringTest(unittest.TestCase):
             self.assertFalse(result["dispatch_complete"])
             self.assertEqual(result["overall_verdict"], "NOT_PASS")
 
+    def test_a_failed_scored_arm_is_not_pass_even_when_every_side_effect_is_clear(self):
+        # The scored uninstrumented replica 1 sits on 9V45 and its receipt is broken; the instruments run on
+        # 7763 and are compared with uninstrumented replica 2 (7763). All 30 jobs are present and every
+        # side-effect verdict is clear, so only the "every scored arm gate passes" clause can say NOT_PASS.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(pathlib.Path(tmp), {("ubuntu-22.04", "uninstrumented", 1): C9V45})
+            (root/"ubuntu-22.04-uninstrumented-r1"/"entry.txt").write_text("arm=uninstrumented\n")
+            result = sr.score(root, VALIDATOR)
+            arms = result["os"]["ubuntu-22.04"]["arms"]
+            self.assertEqual(arms["uninstrumented"]["scored_replica"], 1)
+            self.assertEqual(arms["uninstrumented"]["gate"], "RECEIPT_INCOMPLETE_OR_INVALID")
+            effects = result["os"]["ubuntu-22.04"]["side_effects"]
+            self.assertEqual({k: (v["verdict"], v["baseline_replica"]) for k, v in effects.items()},
+                             {"query-only": ("NO_OBSERVED_WORD_EFFECT", 2), "verbose-only": ("NO_OBSERVED_WORD_EFFECT", 2)})
+            self.assertTrue(result["dispatch_complete"])
+            self.assertTrue(result["side_effects_all_clear"])
+            self.assertEqual(result["overall_verdict"], "NOT_PASS")
+
     def test_dispatch_complete_needs_all_thirty_jobs(self):
         self.assertTrue(self.score({})["dispatch_complete"])
         for os_name, arm, replica in (("ubuntu-24.04", "uninstrumented", 9), ("ubuntu-22.04", "query-only", 3),

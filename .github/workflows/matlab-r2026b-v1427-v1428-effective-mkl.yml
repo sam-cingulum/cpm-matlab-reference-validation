@@ -11,6 +11,10 @@ jobs:
   startup-only:
     strategy:
       fail-fast: false
+      # At most 6 jobs at once (5 waves for 30 jobs): earlier dispatches never installed MATLAB on more
+      # than 6 runners together, and a transient install failure of a scored replica counts under the
+      # no-rerun rule, so the install load is kept at what has been seen to work.
+      max-parallel: 6
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         arm: [uninstrumented, query-only, verbose-only]

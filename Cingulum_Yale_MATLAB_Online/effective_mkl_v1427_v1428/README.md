@@ -71,8 +71,11 @@ Gate A run 46219940834 stays spent and nothing here reruns it):
   baseline is missing by luck about half the time, and a missing baseline is NOT_PASS).
   The workflow matrix is os x arm x replica 1..9 with the instrumented arms' replicas 4..9
   excluded (a test expands it and compares it with score_replicas.REPLICAS). Jobs beyond the
-  hosted-runner concurrency limit queue; the 15-minute timeout counts running time only. Each job refuses early on an unapproved CPU or a mkl.so that does not
-  match the pin. score_replicas.py applies the preregistered rule written in its
+  matrix limit queue (max-parallel: 6, so 5 waves of about 10 minutes). Why: no earlier dispatch
+  installed MATLAB on more than 6 runners at once, a transient failure of a scored replica counts under
+  the no-rerun rule, and the full 30 would otherwise start up to 20 installs together. The 15-minute
+  job timeout applies per job once it runs, and a workflow run may last up to 35 days.
+  Each job refuses early on an unapproved CPU or a mkl.so that does not match the pin. score_replicas.py applies the preregistered rule written in its
   docstring: the lowest-numbered approved-CPU replica per (os, arm) is scored
   whatever its outcome, the others are recorded, nothing is rerun. The baseline for an instrument
   arm is the lowest-numbered uninstrumented replica (of 1..9) on the same CPU model. An absent lower-numbered

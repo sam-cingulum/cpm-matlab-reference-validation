@@ -297,6 +297,9 @@ class WorkflowTest(unittest.TestCase):
         import itertools
         import score_replicas as sr
         matrix = yaml.safe_load(self.text)["jobs"]["startup-only"]["strategy"]["matrix"]
+        strategy = yaml.safe_load(self.text)["jobs"]["startup-only"]["strategy"]
+        # At most 6 MATLAB installs at once (earlier dispatches never ran more), nothing fails fast.
+        self.assertEqual((strategy["max-parallel"], strategy["fail-fast"]), (6, False))
         keys = [k for k in matrix if k != "exclude"]
         self.assertEqual(sorted(keys), ["arm", "os", "replica"])
         jobs = [dict(zip(keys, values)) for values in itertools.product(*(matrix[k] for k in keys))]
