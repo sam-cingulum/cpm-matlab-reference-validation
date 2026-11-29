@@ -31,7 +31,7 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
           echo '3cb1aca1149665a665835f7c6ad9172c21001d5ac7bf0e53bbb4a9139a0ab7d1' " $d/run_yale36_original_only.m" | sha256sum -c -
           echo '0d249fb3acf7fcc759ccb112b719647d20e52bb7f18fb6f4959804d4bf890617' " $d/mkl_probe.c" | sha256sum -c -
-          echo '19c2eb39069842d4a851e2b69e0167d28366f556dda8250e5038930d8d4ddbc0' " $d/hash_loaded.py" | sha256sum -c -
+          echo '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2' " $d/hash_loaded.py" | sha256sum -c -
           echo '1eacd443514200faa18629cf1974c9c9ff909b13e9d9b5b5f87245cea39ab169' " $d/public_fixtures.sha256" | sha256sum -c -
           test "$(wc -l < "$d/public_fixtures.sha256")" -eq 18
           sha256sum -c "$d/public_fixtures.sha256"
@@ -137,8 +137,9 @@ jobs:
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
+          echo '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2' " $d/hash_loaded.py" | sha256sum -c -
           status=0
-          python3 -I "$d/hash_loaded.py" "$d/out" || status=$?
+          python3 -I -B "$d/hash_loaded.py" "$d/out" || status=$?
           # Diagnostic record only (not a gate): where each BLAS/LAPACK entry point
           # resolves through the provider handle and in global scope, with each
           # owner's post-run dev/inode/size/SHA-256, so the first run shows the chain.
@@ -149,7 +150,8 @@ jobs:
           rows, owners = [], set()
           for phase in ('before', 'after'):
               try:
-                  records = [line.split('\t') for line in (out / f'mkl_{phase}.tsv').read_text().splitlines()]
+                  text = (out / f'mkl_{phase}.tsv').read_bytes().decode('utf-8', 'replace')
+                  records = [line.split('\t') for line in text.split('\n')]
               except OSError:
                   records = []
               found = {(r[1], r[2]): (r[3], r[4]) for r in records if r[0] == 'backend' and len(r) == 5}
@@ -182,12 +184,17 @@ jobs:
         run: |
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/yale36_original_only
-          python3 - "$d" <<'PY'
-          import json, pathlib, re, sys
+          python3 -I -B - "$d" <<'PY'
+          import hashlib, importlib.util, json, pathlib, re, sys
 
           root = pathlib.Path(sys.argv[1])
           output = root / 'out'
-          provenance = json.loads((output / 'provenance.json').read_text())
+          def exact(name):
+              # Evidence this suite writes: UTF-8 bytes, LF only (no CR folding, no splitlines).
+              text = (output / name).read_bytes().decode('utf-8')
+              assert '\r' not in text, name
+              return text
+          provenance = json.loads((output / 'provenance.json').read_bytes())
           assert provenance['classification'] == 'YALE36_ORIGINAL_ONLY_MATHWORKS_R2026B_BINARY64'
           assert provenance['release'] == '2026b' and 'Update 1' in provenance['runtime_version']
           assert provenance['completed_case_count'] == 36
@@ -203,7 +210,7 @@ jobs:
           assert provenance['argv_batch_command'] == 'MATCH'
           census_flags = ['-singleCompThread', '-batch', '-r', '-nodesktop', '-nosplash', '-noAppIcon',
                           '-nojvm', '-nodisplay', '-logfile', '-sd', '-useStartupFolderPref', '-softwareopengl']
-          census_text = (output / 'argv_census.tsv').read_text()
+          census_text = exact('argv_census.tsv')
           assert census_text.endswith('\n')
           census = [line.split('\t') for line in census_text[:-1].split('\n')]
           assert census[0] == ['cmdline', 'OK']
@@ -229,75 +236,33 @@ jobs:
           gate_values = {'MKL_Get_Max_Threads': '1', 'MKL_Domain_Get_Max_Threads:BLAS': '1',
                          'MKL_Domain_Get_Max_Threads:LAPACK': '1', 'MKL_CBWR_Get:BRANCH': str(expected_branch),
                          'MKL_CBWR_Get:ALL': str(expected_branch)}
-          providers, phase_owners, phase_libraries, phase_digests = set(), {}, {}, {}
-          for phase in ('mkl_before.tsv', 'mkl_after.tsv'):
-              rows = [line.split('\t') for line in (output / phase).read_text().splitlines()]
-              # Every probe failure marker is fatal, here and in hash_loaded.py 19c2eb39.
-              assert not any(row[0] in ('query_unavailable', 'digest_unavailable', 'noload_unavailable') for row in rows)
-              assert [row for row in rows if row[0] == 'provider_precheck'] == [['provider_precheck', 'same_mapped_provider']]
-              assert [row for row in rows if row[0] == 'provider_postcheck'] == [['provider_postcheck', 'same_mapped_provider']]
-              kinds = [row[0] for row in rows]
-              pre, post = kinds.index('provider_precheck'), kinds.index('provider_postcheck')
-              queries = [(i, row) for i, row in enumerate(rows) if row[0] == 'query']
-              assert all(len(row) == 4 and pre < i < post for i, row in queries)
+          # Phases, listing and both verdicts through CPM's pinned hash_loaded.py itself: one shared
+          # pure validator (as #7's arm_receipt.py uses it), never a second parser here.
+          validator = root / 'hash_loaded.py'
+          assert hashlib.sha256(validator.read_bytes()).hexdigest() == '0bde1419c886499003b8090dff287d5d2e2e25b9c5dcfe023fb4287d788d6bc2'
+          spec = importlib.util.spec_from_file_location('cpm_hash_loaded', validator)
+          hl = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(hl)
+          matlab_root = hl.MATLAB_ROOT
+          evidence = hl.structural(output, matlab_root)
+          listing = exact('loaded_library_hashes.tsv')
+          hl.check_hash_listing(listing, evidence)
+          assert exact('provider_qualification.txt') == hl.QUALIFIED + '\n'
+          assert exact('provider_qualification_error.txt') == ''
+          assert exact('loaded_library_hash_scope.txt') == 'POST_RUN_FILE_BYTES_ONLY; mapped identity observed in MATLAB\n'
+          expected_ownership, expected_profile = hl.verdict_texts(evidence, None if '${{ matrix.cbwr }}' == 'DEFAULT' else '${{ matrix.cbwr }}')
+          assert exact('effective_profile.txt') == expected_profile == hl.PROFILE_MATCH + '\n'
+          for phase in ('before', 'after'):
               for name, value in gate_values.items():
-                  assert [row[2] for _, row in queries if row[1] == name] == [value], (phase, name)
-              providers |= {row[3] for _, row in queries}
-              assert sorted(row[1] for row in rows if row[0] == 'header') == ['mkl_service.h', 'mkl_types.h']
-              assert len([row for row in rows if row[0] == 'constant']) == 4
-              symbols = [(i, row) for i, row in enumerate(rows) if row[0] == 'symbol']
-              assert len(symbols) == 10 and all(len(row) == 5 and re.fullmatch('r-x[ps]', row[4])
-                                                 and row[3] == queries[0][1][3] for _, row in symbols)
-              digests = [row for row in rows if row[0] == 'digest']
-              assert [row[1] for row in digests] == ['precheck', 'postcheck'] and digests[0][2:] == digests[1][2:]
-              assert digests[0][2] == queries[0][1][3] and re.fullmatch('[0-9a-f]{64}', digests[0][3])
-              backends = [(i, row) for i, row in enumerate(rows) if row[0] == 'backend']
-              assert len(backends) == 8 and all(len(row) == 5 and i > post for i, row in backends)
-              phase_owners[phase] = {(row[1], row[2]): (row[3], row[4]) for _, row in backends}
-              assert len(phase_owners[phase]) == 8
-              libraries = {}
-              for row in rows:
-                  if row[0] == 'library':
-                      assert len(row) == 5 and all(re.fullmatch('[0-9]+', v) for v in row[2:])
-                      assert libraries.setdefault(row[1], tuple(map(int, row[2:]))) == tuple(map(int, row[2:]))
-              phase_libraries[phase] = libraries
-              phase_digests[phase] = digests[0][3]
-          assert len(providers) == 1
-          provider = providers.pop()
-          before_libs, after_libs = phase_libraries['mkl_before.tsv'], phase_libraries['mkl_after.tsv']
-          assert all(before_libs[path] == after_libs[path] for path in before_libs.keys() & after_libs.keys())
-          libraries = {**before_libs, **after_libs}
-          assert phase_digests['mkl_before.tsv'] == phase_digests['mkl_after.tsv']
-          provider_digest = phase_digests['mkl_before.tsv']
-          hashes = {}
-          for line in (output / 'loaded_library_hashes.tsv').read_text().splitlines():
-              digest, path = line.split('\t')
-              assert re.fullmatch('[0-9a-f]{64}', digest) and path not in hashes
-              hashes[path] = digest
-          assert list(hashes) == sorted(libraries, key=lambda path: path.split('/'))
-          assert hashes[provider] == provider_digest
+                  assert evidence[phase]['values'][name] == value, (phase, name)
           # Backend ownership is a record, not a gate (lead and D3, 29 Nov), but it must be the
-          # record the raw rows imply: recompute hash_loaded.py's verdict, reason and summary.
-          backend = ('dgemm_', 'ddot_', 'dgeqrf_', 'dpotrf_')
-          def backend_problems(phase, owners):
-              problems = []
-              for name in backend:
-                  owner, perms = owners['provider', name]
-                  if owner != provider or not re.fullmatch('r-x[ps]', perms):
-                      problems.append(f'{phase} {name} owned by {owner} ({perms})')
-                  owner, perms = owners['global', name]
-                  if not ((owner, perms) == ('unresolved', '-') or (owner == provider and re.fullmatch('r-x[ps]', perms))):
-                      problems.append(f'{phase} global {name} owned by {owner} ({perms})')
-              return problems
-          before_owners, after_owners = phase_owners['mkl_before.tsv'], phase_owners['mkl_after.tsv']
-          problems = backend_problems('before', before_owners) + backend_problems('after', after_owners)
-          if before_owners != after_owners:
-              problems.append('backend owners changed across phases')
-          summary = '; '.join(f'{scope} {name}={after_owners[scope, name][0]}' for scope in ('provider', 'global') for name in backend)
-          expected_ownership = ('BACKEND_PROVIDER_OWNS_ALL' if not problems
-                                else 'BACKEND_UNPROVEN: ' + '; '.join(problems)) + ' | ' + summary + '\n'
-          assert (output / 'backend_ownership.txt').read_text() == expected_ownership
-          owners_text = (output / 'backend_owners.tsv').read_text()
+          # record the raw rows imply: hash_loaded.py's own verdict, reason and summary bytes.
+          assert exact('backend_ownership.txt') == expected_ownership
+          provider, provider_digest, libraries = evidence['provider'], evidence['digest'], evidence['libraries']
+          hashes = {path: digest for digest, path in (line.split('\t') for line in listing[:-1].split('\n'))}
+          before_owners, after_owners = evidence['before']['owners'], evidence['after']['owners']
+          backend = hl.BACKEND
+          owners_text = exact('backend_owners.tsv')
           assert owners_text.endswith('\n')
           owner_lines = owners_text[:-1].split('\n')
           assert owner_lines[:16] == [f'resolves\t{phase}\t{scope}\t{name}\t{owners[scope, name][0]}\t{owners[scope, name][1]}'
@@ -320,7 +285,7 @@ jobs:
                   assert row[5] == hashes[path], path
               if path == provider:
                   assert tuple(map(int, row[2:5])) == libraries[provider] and row[5] == provider_digest
-          cpu = (output / 'original_cpu.txt').read_text().splitlines()
+          cpu = (output / 'original_cpu.txt').read_bytes().decode('utf-8').split('\n')
           for boundary in ('Workflow pre-action', 'MATLAB initial', 'MATLAB current'):
               for key, value in (('MKL_NUM_THREADS', '1'), ('OMP_NUM_THREADS', '1'), ('MKL_CBWR', expected_cbwr)):
                   matches = [line for line in cpu if line.startswith(f'{boundary} {key}=')]
@@ -342,7 +307,7 @@ jobs:
           words = 0
           for scenario in scenarios:
               for profile in profiles:
-                  record = json.loads((output / f'original-{scenario}-{profile}.json').read_text())
+                  record = json.loads((output / f'original-{scenario}-{profile}.json').read_bytes())
                   assert (record['scenario'],record['profile']) == (scenario,profile)
                   primary = output / f'original-{scenario}-{profile}.json'
                   repeat = output / f'repeat-{scenario}-{profile}.json'
