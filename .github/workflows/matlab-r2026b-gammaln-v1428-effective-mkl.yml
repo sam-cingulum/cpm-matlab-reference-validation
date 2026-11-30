@@ -25,7 +25,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CPM_MATRIX_OS: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -37,22 +37,26 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          d901ad90ed1ea40e7d3b39dc2b793752748a9feae816155fc9b4fbaa1830629b  README.md
+          e77b86689142d88977ca887bf72b97700aebd19a519b9332bb9f7da05d60fd77  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
+          06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
           54a249f0cd0dc7597fb99f9ea15f0fab433696958e37aa525f2a87bdb98f30d0  input_sha256.txt
           7bd3c360b806fa32bedc9299a0157b1b9e2377940a8a59b3808ecddef30d7702  make_inputs.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
-          9dd25eccfa1e9ed9a6198ca4defa8cb166b2d1303fa429c821bf1dca41092a4c  run_v1428.m
-          0afb94db5563c666420403c993db213ab8780b391fd6cf4cb103bf4fc093fcb9  verify_effective.py
+          6f9b94b609764d8a56874ff9ac4d3fe74e0a6a9d676c06f34da9befe1b5f987c  pair_gate.py
+          9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
+          96c3236951de1b16f2525000c4458e46e3391c03e7bcf8dda09682bc18c4ddf1  run_v1428.m
+          6520a02303106f113a3c1fc545a27c6acf123b769abaab8edf8794b3fc2f7583  run_v1428_clean.m
+          fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
           9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
           2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
           PINS
           )
-          test "$(find "$d" -mindepth 1 | wc -l)" -eq 13
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 17
       - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
         shell: bash
         run: |
@@ -60,7 +64,7 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
           mkdir -p "$d/out"
           { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "CBWR label=$MKL_CBWR"; echo "Backend rule=$CPM_BACKEND_RULE"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
-          (cd "$d" && sha256sum README.md capture_entry.m check_effective_mkl.m effective_warmup.m hash_loaded.py input_sha256.txt make_inputs.py mkl_probe.c run_v1428.m verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum README.md capture_entry.m check_effective_mkl.m clean_entry.m effective_warmup.m hash_loaded.py input_sha256.txt make_inputs.py mkl_probe.c pair_gate.py run_receipt.m run_v1428.m run_v1428_clean.m verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
             echo "V1428 rejected unapproved CPU $model" >&2
@@ -118,13 +122,41 @@ jobs:
           # readelf and objdump only, in a process of their own: nothing is loaded or run, no verdict reads the
           # file, and the script always exits 0 (the same step as in step (b), run 46316546091).
           bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
-      - name: Execute two original MATLAB repetitions
+      - name: Record the clean run's start, before any MATLAB run
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective'); run_v1428_clean
+      - name: Seal the clean run and record the probed run's start
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Probed run, two original MATLAB repetitions with the warm-up and probes
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           startup-options: -singleCompThread
           generate-summary: false
           command: cd('Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective'); run_v1428
+      - name: Reopen the sealed clean run for the checks and the artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
       - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
         if: always()
         shell: bash
@@ -137,28 +169,26 @@ jobs:
           python3 -I "$d/wrapper_target.py" "$d/out" "$root" || status=$?
           python3 -I "$d/verify_effective.py" "$d/out" "$CPM_BACKEND_RULE" "$root"
           test "$status" -eq 0
-      - name: Compare repetitions and write manifest
+      - name: Compare the clean and probed runs and write the manifest
         shell: bash
         run: |
           set -euo pipefail
-          cd Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective/out
-          for suffix in words:bin status:tsv; do
-            stem="${suffix%:*}"
-            ext="${suffix#*:}"
-            cmp "${stem}_1.${ext}" "${stem}_2.${ext}"
-          done
-          # side_effects.txt is written last: this step runs only if every earlier step passed, and this line only
-          # if the repetitions are equal, so a job that any check refuses cannot contain NO_OBSERVED_WORD_EFFECT.
-          python3 -I ../verify_effective.py --side-effects .
-          sha256sum -- * > ../sha256_manifest.txt
-          mv ../sha256_manifest.txt .
+          cd Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective
+          # side_effects.txt is the last thing finish writes. This step runs only if every earlier step passed, and
+          # finish writes the file only if its own checks pass, so a refused job cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
       - name: Preserve original evidence and rejected CPU diagnostic
         if: always()
         id: original_artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: v1428-gammaln-effective-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
-          path: Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective/out
+          path: |
+            Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective/out
+            Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective/out_clean
+            Cingulum_Yale_MATLAB_Online/gammaln_v1428_effective/out_pair
           if-no-files-found: warn
           retention-days: 90
       - name: Bind uploaded artifact identity to the successful matrix job

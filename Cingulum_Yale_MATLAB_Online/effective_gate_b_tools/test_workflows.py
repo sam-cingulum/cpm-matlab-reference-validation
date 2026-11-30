@@ -36,9 +36,9 @@ mw = load("make_workflows")
 luck = load("gate_b_luck")
 expected = load("expected_text")
 B_WORKFLOW = REPO / ".github" / "workflows" / "matlab-r2026b-v1427-v1428-effective-mkl.yml"
-SUITE_FILES = {"capture_entry.m", "check_effective_mkl.m", "effective_warmup.m", "hash_loaded.py", "input_sha256.txt",
-               "make_inputs.py", "mkl_probe.c", "README.md", "verify_effective.py", "wrapper_static.sh",
-               "wrapper_target.c", "wrapper_target.py"}
+SUITE_FILES = {"capture_entry.m", "check_effective_mkl.m", "clean_entry.m", "effective_warmup.m", "hash_loaded.py",
+               "input_sha256.txt", "make_inputs.py", "mkl_probe.c", "pair_gate.py", "README.md", "run_receipt.m",
+               "verify_effective.py", "wrapper_static.sh", "wrapper_target.c", "wrapper_target.py"}
 
 
 class WorkflowTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class WorkflowTests(unittest.TestCase):
         for suite in mw.SUITES:
             directory = ONLINE / suite["DIR"]
             names = {p.name for p in directory.iterdir()}
-            self.assertEqual(names, SUITE_FILES | {suite["RUN"] + ".m"}, suite["DIR"])
+            self.assertEqual(names, SUITE_FILES | {suite["RUN"] + ".m", suite["RUN"] + "_clean.m"}, suite["DIR"])
             text = (REPO / ".github" / "workflows" / suite["WF"]).read_text()
             pins = re.findall(r"^ {10}([0-9a-f]{64})  (\S+)$", text, re.M)
             self.assertEqual({n for _, n in pins}, names)
@@ -97,12 +97,13 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("exclude:", text)
             steps = re.findall(r"^      - (?:name|uses): (.+)$", text, re.M)
             order = ["Refuse an undecided", "Reject CPUs", "Regenerate and verify", "matlab-actions/setup-matlab",
-                     "Enforce the genuine original", "Static record", "Execute two original", "Qualify the pinned MKL",
-                     "Compare repetitions", "Preserve original", "Bind uploaded"]
+                     "Enforce the genuine original", "Static record", "Record the clean run's start", "Clean run",
+                     "Seal the clean run", "Probed run", "Reopen the sealed", "Qualify the pinned MKL",
+                     "Compare the clean and probed runs", "Preserve original", "Bind uploaded"]
             at = [next(i for i, s in enumerate(steps) if s.startswith(o)) for o in order]
             self.assertEqual(at, sorted(at))
             # the wrapper record is record only: it can never fail the job, and no other step reads it
-            block = text.split("Static record")[1].split("- name: Execute")[0]
+            block = text.split("Static record")[1].split("- name: Record the clean")[0]
             self.assertIn("continue-on-error: true", block)
             self.assertNotIn("wrapper-static", text.split("Qualify the pinned MKL")[1].split("- name: Compare")[0])
             # the qualify step runs always, hash_loaded then wrapper_target then verify_effective
@@ -174,6 +175,43 @@ class ExpectedTextTests(unittest.TestCase):
                     text = text.replace(old, new.replace("<v>", version))
                 self.assertEqual((ONLINE / path).read_text(), text)
 
+    def test_each_clean_file_is_the_registered_one_with_the_expected_edits(self):
+        for path, (registered, version) in expected.RUNNERS.items():
+            suite = (ONLINE / path).parent
+            for source, target, edits in ((ONLINE / registered, suite / f"run_{version}_clean.m", expected.CLEAN_EDITS),
+                                          ((ONLINE / registered).parent / "capture_entry.m", suite / "clean_entry.m",
+                                           expected.CLEAN_ENTRY_EDITS)):
+                with self.subTest(target=str(target)):
+                    text = source.read_text()
+                    for old, new in edits:
+                        old, new = old.replace("<v>", version), new.replace("<v>", version)
+                        self.assertEqual(text.count(old), 1, old)
+                        text = text.replace(old, new)
+                    self.assertEqual(target.read_text(), text)
+
+    def test_the_case_loop_is_the_registered_one_in_both_runs(self):
+        for path, (registered, version) in expected.RUNNERS.items():
+            for name in (registered, path, str(pathlib.PurePosixPath(path).parent / f"run_{version}_clean.m")):
+                with self.subTest(name=name):
+                    text = (ONLINE / name).read_text()
+                    self.assertEqual(text.count("\nfor rep=1:2\n"), 1)
+                    loop = text[text.index("\nfor rep=1:2\n") + 1:text.index("\nfinal_threads=") + 1]
+                    self.assertEqual(hashlib.sha256(loop.encode()).hexdigest(), expected.LOOP_SHA256[version])
+
+    def test_the_clean_run_contains_no_probe_code(self):
+        for suite in mw.SUITES:
+            for name in (suite["RUN"] + "_clean.m", "clean_entry.m", "run_receipt.m"):
+                text = (ONLINE / suite["DIR"] / name).read_text()
+                code = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("%"))
+                # the receipt looks for probe folders by this name, which is the only mention of a probe allowed here
+                self.assertEqual(code.count("_effective_mkl_probe'"), 2 if name == "run_receipt.m" else 0, name)
+                code = code.replace("_effective_mkl_probe'", "'")
+                for word in expected.NOT_IN_CLEAN:
+                    with self.subTest(suite=suite["DIR"], name=name, word=word):
+                        self.assertNotIn(word, code)
+            for name in (suite["RUN"] + ".m", "capture_entry.m"):
+                self.assertNotIn("out_clean", (ONLINE / suite["DIR"] / name).read_text(), name)
+
     def test_the_matlab_helpers_say_what_is_expected(self):
         stops = lambda text: "".join(line + "\n" for line in text.split("\n")
                                      if re.search(r"\b(assert|error)\(", line) and not line.lstrip().startswith("%"))
@@ -182,6 +220,8 @@ class ExpectedTextTests(unittest.TestCase):
                 read = lambda name: (ONLINE / suite["DIR"] / name).read_text()
                 code = "".join(line for line in read("effective_warmup.m").splitlines(keepends=True) if not line.startswith("%"))
                 self.assertEqual(code, expected.WARMUP_CODE)
+                code = "".join(line for line in read("run_receipt.m").splitlines(keepends=True) if not line.startswith("%"))
+                self.assertEqual(code, expected.RECEIPT_CODE)
                 entry = read("capture_entry.m")
                 self.assertEqual(stops(entry), expected.CAPTURE_ENTRY_STOPS)
                 for record in expected.CAPTURE_ENTRY_RECORDS:
@@ -238,7 +278,7 @@ class StepRunTests(unittest.TestCase):
             stubs = {"python3": 'echo "$*" >> calls.txt\ncase "$2" in */"$FAIL") exit 1 ;; esac\n'}
             for failing in (None, *names):
                 (cwd / "calls.txt").unlink(missing_ok=True)
-                result = self.run_step(8, cwd, stubs, {"FAIL": failing or "none", "PATH":
+                result = self.run_step(12, cwd, stubs, {"FAIL": failing or "none", "PATH":
                                                        f"{cwd / 'bin'}:{root / 'bin'}:/usr/local/bin:/usr/bin:/bin"})
                 self.assertEqual(result.returncode == 0, failing is None, (failing, result.stderr))
                 # every script runs, in this order and on this output, whichever one fails
@@ -246,40 +286,53 @@ class StepRunTests(unittest.TestCase):
                     f"-I {d}/hash_loaded.py {d}/out", f"-I {d}/wrapper_target.py {d}/out {root.resolve()}",
                     f"-I {d}/verify_effective.py {d}/out WRAPPER_TO_PROVIDER {root.resolve()}"])
 
-    def test_side_effects_are_recorded_only_after_equal_repetitions(self):
-        words = b"\x00" * (8 * 42085)
+    def test_the_pair_steps_call_the_gate_and_fail_if_it_refuses(self):
+        calls = {7: "begin-clean {d} {root} ubuntu-24.04 3", 9: "begin-probed {d} {root} ubuntu-24.04 3 {tmp}/clean_run_sealed",
+                 11: "reopen {d} {tmp}/clean_run_sealed", 13: "finish ."}
         for values, cwd, suite in self.each_workflow():
-            out = suite / "out"
-            stems = [s.split(":") for s in values["<SUFFIXES>"].split()]
-            for broken in ("warmup_after.bin", *(f"{stem}_2.{ext}" for stem, ext in stems), None):
-                if out.exists():
-                    shutil.rmtree(out)
-                out.mkdir()
-                for phase in ("before", "after"):
-                    (out / f"warmup_{phase}.bin").write_bytes(words)
-                for stem, ext in stems:
-                    for rep in (1, 2):
-                        (out / f"{stem}_{rep}.{ext}").write_text("same\n")
-                if broken:
-                    (out / broken).write_bytes((out / broken).read_bytes()[:-1] + b"\x01")
-                result = self.run_step(9, cwd)
-                self.assertEqual(result.returncode == 0, broken is None, (broken, result.stdout, result.stderr))
-                self.assertEqual((out / "side_effects.txt").exists(), broken is None, broken)
-                self.assertEqual((out / "sha256_manifest.txt").exists(), broken is None, broken)
-            # the last case, with nothing broken, is the one left on disk
-            self.assertEqual((out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
-            self.assertIn("  side_effects.txt\n", (out / "sha256_manifest.txt").read_text())
+            d = f"Cingulum_Yale_MATLAB_Online/{values['<DIR>']}"
+            root = cwd / "MATLAB"
+            (root / "bin").mkdir(parents=True)
+            (root / "bin" / "matlab").write_text("#!/bin/bash\n")
+            (root / "bin" / "matlab").chmod(0o755)
+            names = {"d": d, "root": root.resolve(), "tmp": cwd / "temp"}
+            for folder in ("out", "out_clean", "out_pair"):
+                (suite / folder).mkdir()
+                (suite / folder / "evidence.txt").write_text(folder)
+            for index, call in calls.items():
+                for code in (1, 0):
+                    stubs = {"python3": f'echo "$*" > "{cwd}/call.txt"\nexit {code}\n'}
+                    result = self.run_step(index, cwd, stubs, {
+                        "RUNNER_TEMP": str(cwd / "temp"), "PATH": f"{cwd / 'bin'}:{root / 'bin'}:/usr/local/bin:/usr/bin:/bin"})
+                    self.assertEqual(result.returncode, code, (index, result.stderr))
+                    script_path = "pair_gate.py" if index == 13 else f"{d}/pair_gate.py"
+                    self.assertEqual((cwd / "call.txt").read_text(), f"-I {script_path} {call.format(**names)}\n")
+                    if index == 13:
+                        # the manifest is written only after finish has passed, and it covers all three folders
+                        manifest = suite / "out_pair" / "sha256_manifest.txt"
+                        self.assertEqual(manifest.exists(), code == 0)
+            lines = [line.split("  ")[1] for line in manifest.read_text().splitlines()]
+            self.assertEqual(lines, ["out/evidence.txt", "out_clean/evidence.txt", "out_pair/evidence.txt"])
 
     def test_the_steps_run_under_the_expected_conditions(self):
-        # The qualify step always runs. The compare step, which records the side effects, runs only if every earlier
-        # step passed, and only the static record may fail without failing the job.
+        # Only reopen, qualify and the upload always run. The comparison, which writes the verdict, and both MATLAB
+        # runs need every earlier step to pass. Only the static record may fail without failing the job.
         for name, values in expected.SUITES.items():
             parts = steps((REPO / ".github" / "workflows" / name).read_text())[1:]
             keys = [(index, line.strip()) for index, part in enumerate(parts) for line in part.split("\n")
                     if re.match(r"        (if|continue-on-error): ", line)]
-            self.assertEqual(keys, [(6, "continue-on-error: true"), (8, "if: always()"), (10, "if: always()"),
-                                    (11, "if: success()")], name)
-            self.assertEqual([index for index, part in enumerate(parts) if "--side-effects" in part], [9], name)
+            self.assertEqual(keys, [(6, "continue-on-error: true"), (11, "if: always()"), (12, "if: always()"),
+                                    (14, "if: always()"), (15, "if: success()")], name)
+            for command, index in (("begin-clean", 7), ("begin-probed", 9), ("reopen", 11), ("finish", 13)):
+                found = [i for i, part in enumerate(parts) if f"pair_gate.py\" {command}" in part
+                         or f"pair_gate.py {command}" in part]
+                self.assertEqual(found, [index], (name, command))
+
+    def test_the_time_limits_leave_room_for_both_runs(self):
+        # README, "Time limits": 8 (setup) + 5 (static record) + 15 + 15 (MATLAB) + 2 (checks and upload) = 45 minutes.
+        for name in expected.SUITES:
+            text = (REPO / ".github" / "workflows" / name).read_text()
+            self.assertEqual(re.findall(r"timeout-minutes: (\d+)", text), ["45", "5", "15", "15"], name)
 
 
 class ReviewedBytesTests(unittest.TestCase):
@@ -338,6 +391,29 @@ class LuckTests(unittest.TestCase):
             exact = 1 - (1 - F(17, 39) ** replicas) ** 2 * (1 - F(26, 39) ** replicas) ** 2
             self.assertEqual(luck.dispatch_unlucky_per_os(luck.PER_OS, replicas), exact)
             self.assertEqual(f"{float(exact) * 100:.2f}", figure)
+
+    def test_the_chance_of_a_cell_without_a_7763(self):
+        # Such a cell is scored on 9V45 or has no scored job. Every assignment of 7763 or not to every job.
+        per_os = {"a": (2, 1, 7), "b": (1, 1, 5)}
+        for replicas in (1, 2, 3):
+            total = F(0)
+            for jobs in itertools.product((True, False), repeat=replicas * 4):
+                chance = F(1)
+                for i, is_7763 in enumerate(jobs):
+                    p = (F(2, 7), F(2, 7), F(1, 5), F(1, 5))[i // replicas]
+                    chance *= p if is_7763 else 1 - p
+                if any(not any(jobs[c * replicas:(c + 1) * replicas]) for c in range(4)):
+                    total += chance
+            self.assertEqual(total, luck.dispatch_without_7763_per_os(per_os, replicas), replicas)
+            same = {"a": (3, 2, 10), "b": (3, 2, 10)}
+            self.assertEqual(luck.dispatch_without_7763_per_os(same, replicas),
+                             luck.dispatch_without_7763((F(3, 10), F(2, 10)), replicas))
+        # the review's figures at 10 replicas, for the three mixes
+        self.assertEqual([f"{float(luck.dispatch_without_7763(mix, 10)) * 100:.2f}" for mix in luck.MIXES.values()],
+                         ["4.09", "13.78", "20.69"])
+        exact = 1 - (1 - F(25, 39) ** 14) ** 2 * (1 - F(31, 39) ** 14) ** 2
+        self.assertEqual(luck.dispatch_without_7763_per_os(luck.PER_OS, 14), exact)
+        self.assertIn("a cell without a 7763, run 46316546091 per OS", luck.table())
 
     def test_chosen_design(self):
         self.assertEqual((mw.REPLICAS, mw.MAX_PARALLEL), (14, 6))

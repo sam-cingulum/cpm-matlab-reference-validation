@@ -149,12 +149,6 @@ class Fixture:
     def verify(self, rule):
         return self.run("verify_effective.py", rule, str(self.root))
 
-    def record_side_effects(self):
-        """The job's last act (the workflow runs it only after every other check has passed)."""
-        flags = ["-I", "-O"] if self.optimize else ["-I"]
-        return subprocess.run([sys.executable, *flags, str(self.suite / "verify_effective.py"), "--side-effects",
-                               str(self.out)], capture_output=True, text=True)
-
     def replace(self, name, old, new):
         """Replace the one occurrence of old in a generated file."""
         text = (self.out / name).read_text()
@@ -202,7 +196,7 @@ class GateBTests(unittest.TestCase):
             result = fx.verify(rule)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_owns_all_passes_and_side_effects_are_written_last(self):
+    def test_owns_all_passes_and_writes_no_verdict(self):
         with tempfile.TemporaryDirectory() as temporary:
             fx = self.fixture(temporary)
             fx.standard("OWNS_ALL")
@@ -212,9 +206,6 @@ class GateBTests(unittest.TestCase):
             self.assertIn("cpu=AMD EPYC 7763 64-Core Processor", result.stdout)
             self.assertFalse((fx.out / "side_effects.txt").exists(), "verify must not write the verdict file")
             self.assertFalse((fx.out / "backend_wrappers.tsv").exists())
-            result = fx.record_side_effects()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
 
     def test_wrapper_rule_passes_only_with_the_proven_target(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -382,22 +373,20 @@ class GateBTests(unittest.TestCase):
             (fx.out / "side_effects.txt").write_text("stale\n")
             self.assertEqual(fx.verify("WRAPPER_TO_PROVIDER").returncode, 0)
             self.assertFalse((fx.out / "side_effects.txt").exists())
-            good = (fx.out / "warmup_after.bin").read_bytes()
             (fx.out / "warmup_after.bin").unlink()
             self.assertEqual(fx.verify("WRAPPER_TO_PROVIDER").returncode, 1)
-            (fx.out / "warmup_after.bin").write_bytes(good)
-            self.assertEqual(fx.record_side_effects().returncode, 0)
-            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
 
-    def test_recording_side_effects_makes_the_same_check_again(self):
-        for after in (b"\x01" * (WARMUP_BYTES - 1) + b"\x02", b"\x01" * (WARMUP_BYTES - 8)):
-            with self.subTest(size=len(after)), tempfile.TemporaryDirectory() as temporary:
-                fx = self.fixture(temporary)
-                fx.warmups(after=after)
-                result = fx.record_side_effects()
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("EFFECTIVE_GATE_REFUSED: WORD_EFFECT_OBSERVED", result.stderr)
-                self.assertFalse((fx.out / "side_effects.txt").exists())
+    def test_this_script_cannot_write_the_verdict(self):
+        # Only pair_gate.py finish writes side_effects.txt (test_pair.py), after the clean and probed runs match.
+        with tempfile.TemporaryDirectory() as temporary:
+            fx = self.fixture(temporary)
+            fx.standard()
+            flags = ["-I", "-O"] if self.optimize else ["-I"]
+            result = subprocess.run([sys.executable, *flags, str(fx.suite / "verify_effective.py"), "--side-effects",
+                                     str(fx.out)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("usage", result.stderr)
+            self.assertFalse((fx.out / "side_effects.txt").exists())
 
     def test_wrapper_rule_needs_the_wrapper_proof(self):
         def drop_target(fx):
@@ -521,7 +510,8 @@ class VendoredCopyTests(unittest.TestCase):
                                  (suite, name))
 
     def test_common_suite_files_are_equal(self):
-        for name in ("capture_entry.m", "check_effective_mkl.m", "effective_warmup.m", "verify_effective.py"):
+        for name in ("capture_entry.m", "check_effective_mkl.m", "clean_entry.m", "effective_warmup.m", "pair_gate.py",
+                     "run_receipt.m", "verify_effective.py"):
             self.assertEqual((ONLINE / self.SUITES[0] / name).read_bytes(), (ONLINE / self.SUITES[1] / name).read_bytes(), name)
 
     def test_frozen_inputs_are_unchanged_from_the_registered_suites(self):

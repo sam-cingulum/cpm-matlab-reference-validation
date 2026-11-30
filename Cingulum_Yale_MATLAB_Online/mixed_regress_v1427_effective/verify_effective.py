@@ -1,7 +1,6 @@
 """Workflow-side startup and effective-MKL gate for the V1427/V1428 originals (gate B, re-pinned 30 Nov 2026).
 
 Usage: python3 -I verify_effective.py <out-dir> <backend-rule> <matlab-root>
-       python3 -I verify_effective.py --side-effects <out-dir>      (the job's last act; see Side effects)
 
 This runs after hash_loaded.py, which is vendored byte for byte from main 7afd40db
 (effective_mkl_v1427_v1428/hash_loaded.py, the file the run-46316546091 gates used). It never computes
@@ -25,16 +24,10 @@ Owner rulings it carries (29 and 30 Nov 2026):
     is not decided here: it is the private scorer's preregistered 7763-first rule (README).
   * Side effects: warmup_before.bin (a fixed BLAS/LAPACK workload run before the probe is compiled or run)
     and warmup_after.bin (the same workload after the last probe and wrapper-target call) must be equal
-    bytes and of the exact size. A difference is a refusal, so a gate PASS includes "the instrumentation
-    changed no word". This run never writes side_effects.txt and removes one that is already there. The
-    workflow calls this script once more, as
-
-        python3 -I verify_effective.py --side-effects <out-dir>
-
-    only after every other check of the job has passed (this gate, the summary scripts' exit codes and the
-    byte-identical repetitions). That run repeats the same check and then writes side_effects.txt as
-    NO_OBSERVED_WORD_EFFECT. So a job that any check refuses cannot contain that line, but the file says
-    nothing about the other checks: a scorer must never rely on it alone.
+    bytes and of the exact size. A difference is a refusal. This is an extra check on the probed run that can
+    only refuse. The side-effect check itself is pair_gate.py's comparison with the clean run. This script never
+    writes side_effects.txt and removes one that is already there. Only pair_gate.py finish writes it, and the
+    workflow runs that only after every other check of the job has passed.
   * argv census: exactly one -singleCompThread, exactly one -batch and no -r. The form of the command after
     -batch (MATCH, MISMATCH, ABSENT or AMBIGUOUS) is RECORD ONLY: no genuine run has shown MATLAB's own
     unredacted token. Neither the counts nor the census arithmetic use the form.
@@ -154,12 +147,6 @@ def side_effects(out):
     require(before == after, "WORD_EFFECT_OBSERVED: warm-up words differ before and after the probes")
 
 
-def record_side_effects(out):
-    """The verdict file, after the same check once more. The workflow runs this only when every other check passed."""
-    side_effects(out)
-    (out / "side_effects.txt").write_text("NO_OBSERVED_WORD_EFFECT\n")
-
-
 def file_record(path):
     with path.open("rb") as handle:
         first = os.fstat(handle.fileno())
@@ -210,7 +197,7 @@ def backend(out, rule, root, evidence, hl):
 
 def verify(out, rule, root, *, base=None, validator=None):
     """base: the directory every probed library must lie under (/opt/hostedtoolcache/MATLAB in a job)."""
-    (out / "side_effects.txt").unlink(missing_ok=True)      # only record_side_effects writes it, after every check
+    (out / "side_effects.txt").unlink(missing_ok=True)      # only pair_gate.py finish writes it, after every check
     hl = load("cpm_hash_loaded", validator or HERE / "hash_loaded.py")
     base = pathlib.PurePosixPath(base) if base is not None else hl.MATLAB_ROOT
     exact_text(out / "provider_qualification.txt", hl.QUALIFIED + "\n")
@@ -244,11 +231,6 @@ def main(argv):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--side-effects"]:
-            require(len(sys.argv) == 3, "usage: verify_effective.py --side-effects <out-dir>")
-            record_side_effects(pathlib.Path(sys.argv[2]))
-            print("SIDE_EFFECTS_RECORDED NO_OBSERVED_WORD_EFFECT")
-            sys.exit(0)
         provider, model = main(sys.argv)
     except (GateError, OSError, ValueError, IndexError, KeyError) as exc:
         print(f"EFFECTIVE_GATE_REFUSED: {exc}", file=sys.stderr)

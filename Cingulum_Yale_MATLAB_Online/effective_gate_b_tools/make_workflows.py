@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CPM_MATRIX_OS: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -124,13 +124,41 @@ jobs:
           # readelf and objdump only, in a process of their own: nothing is loaded or run, no verdict reads the
           # file, and the script always exits 0 (the same step as in step (b), run 46316546091).
           bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
-      - name: Execute two original MATLAB repetitions
+      - name: Record the clean run's start, before any MATLAB run
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/@DIR@
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/@DIR@'); @RUN@_clean
+      - name: Seal the clean run and record the probed run's start
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/@DIR@
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Probed run, two original MATLAB repetitions with the warm-up and probes
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           startup-options: -singleCompThread
           generate-summary: false
           command: cd('Cingulum_Yale_MATLAB_Online/@DIR@'); @RUN@
+      - name: Reopen the sealed clean run for the checks and the artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/@DIR@
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
       - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
         if: always()
         shell: bash
@@ -143,28 +171,26 @@ jobs:
           python3 -I "$d/wrapper_target.py" "$d/out" "$root" || status=$?
           python3 -I "$d/verify_effective.py" "$d/out" "$CPM_BACKEND_RULE" "$root"
           test "$status" -eq 0
-      - name: Compare repetitions and write manifest
+      - name: Compare the clean and probed runs and write the manifest
         shell: bash
         run: |
           set -euo pipefail
-          cd Cingulum_Yale_MATLAB_Online/@DIR@/out
-          for suffix in @SUFFIXES@; do
-            stem="${suffix%:*}"
-            ext="${suffix#*:}"
-            cmp "${stem}_1.${ext}" "${stem}_2.${ext}"
-          done
-          # side_effects.txt is written last: this step runs only if every earlier step passed, and this line only
-          # if the repetitions are equal, so a job that any check refuses cannot contain NO_OBSERVED_WORD_EFFECT.
-          python3 -I ../verify_effective.py --side-effects .
-          sha256sum -- * > ../sha256_manifest.txt
-          mv ../sha256_manifest.txt .
+          cd Cingulum_Yale_MATLAB_Online/@DIR@
+          # side_effects.txt is the last thing finish writes. This step runs only if every earlier step passed, and
+          # finish writes the file only if its own checks pass, so a refused job cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
       - name: Preserve original evidence and rejected CPU diagnostic
         if: always()
         id: original_artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: @ARTIFACT@-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
-          path: Cingulum_Yale_MATLAB_Online/@DIR@/out
+          path: |
+            Cingulum_Yale_MATLAB_Online/@DIR@/out
+            Cingulum_Yale_MATLAB_Online/@DIR@/out_clean
+            Cingulum_Yale_MATLAB_Online/@DIR@/out_pair
           if-no-files-found: warn
           retention-days: 90
       - name: Bind uploaded artifact identity to the successful matrix job
@@ -182,11 +208,11 @@ jobs:
 
 SUITES = [
     dict(V="V1427", TITLE="fresh mixed regress holdout", DIR="mixed_regress_v1427_effective", RUN="run_v1427",
-         SUFFIXES="words:bin fields:csv status:tsv", ARTIFACT="v1427-mixed-regress-effective",
+         ARTIFACT="v1427-mixed-regress-effective",
          PRODUCTS="          products: Statistics_and_Machine_Learning_Toolbox\n",
          WF="matlab-r2026b-mixed-regress-v1427-effective-mkl.yml"),
     dict(V="V1428", TITLE="positive-real gammaln holdout", DIR="gammaln_v1428_effective", RUN="run_v1428",
-         SUFFIXES="words:bin status:tsv", ARTIFACT="v1428-gammaln-effective",
+         ARTIFACT="v1428-gammaln-effective",
          PRODUCTS="", WF="matlab-r2026b-gammaln-v1428-effective-mkl.yml"),
 ]
 

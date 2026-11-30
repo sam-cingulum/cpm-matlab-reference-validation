@@ -4,17 +4,17 @@ make_workflows.py never reads or writes this file. It re-pins whatever the suite
 show that a change is wrong: regenerating makes any change look consistent. Every text and hash here is
 therefore changed by hand, in the same commit as the change that a reviewer reads.
 
-In the workflow texts, <V>, <DIR>, <RUN> and <SUFFIXES> stand for the values in SUITES.
+In the workflow texts, <V>, <DIR>, <RUN>, <TITLE> and <ARTIFACT> stand for the values in SUITES.
 """
 
 SUITES = {
     "matlab-r2026b-mixed-regress-v1427-effective-mkl.yml": {
         "<V>": "V1427", "<DIR>": "mixed_regress_v1427_effective", "<RUN>": "run_v1427",
-        "<SUFFIXES>": "words:bin fields:csv status:tsv",
+        "<ARTIFACT>": "v1427-mixed-regress-effective",
         "<TITLE>": "fresh mixed regress holdout"},
     "matlab-r2026b-gammaln-v1428-effective-mkl.yml": {
         "<V>": "V1428", "<DIR>": "gammaln_v1428_effective", "<RUN>": "run_v1428",
-        "<SUFFIXES>": "words:bin status:tsv",
+        "<ARTIFACT>": "v1428-gammaln-effective",
         "<TITLE>": "positive-real gammaln holdout"},
 }
 
@@ -46,7 +46,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CPM_MATRIX_OS: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
 '''
 
@@ -59,9 +59,13 @@ STEP_LINES = [
     "      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d",
     "      - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim",
     "      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (record only)",
-    "      - name: Execute two original MATLAB repetitions",
+    "      - name: Record the clean run's start, before any MATLAB run",
+    "      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath",
+    "      - name: Seal the clean run and record the probed run's start",
+    "      - name: Probed run, two original MATLAB repetitions with the warm-up and probes",
+    "      - name: Reopen the sealed clean run for the checks and the artifact",
     "      - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule",
-    "      - name: Compare repetitions and write manifest",
+    "      - name: Compare the clean and probed runs and write the manifest",
     "      - name: Preserve original evidence and rejected CPU diagnostic",
     "      - name: Bind uploaded artifact identity to the successful matrix job",
 ]
@@ -115,13 +119,49 @@ ENFORCE_STEP = r'''      - name: Enforce the genuine original binaries, the pinn
           } >> "$d/out/original_cpu.txt"
 '''
 
-MATLAB_STEP = r'''      - name: Execute two original MATLAB repetitions
+BEGIN_CLEAN_STEP = r'''      - name: Record the clean run's start, before any MATLAB run
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/<DIR>
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+'''
+
+CLEAN_STEP = r'''      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/<DIR>'); <RUN>_clean
+'''
+
+BEGIN_PROBED_STEP = r'''      - name: Seal the clean run and record the probed run's start
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/<DIR>
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+'''
+
+PROBED_STEP = r'''      - name: Probed run, two original MATLAB repetitions with the warm-up and probes
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           startup-options: -singleCompThread
           generate-summary: false
           command: cd('Cingulum_Yale_MATLAB_Online/<DIR>'); <RUN>
+'''
+
+REOPEN_STEP = r'''      - name: Reopen the sealed clean run for the checks and the artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/<DIR>
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
 '''
 
 QUALIFY_STEP = r'''      - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
@@ -138,24 +178,34 @@ QUALIFY_STEP = r'''      - name: Qualify the pinned MKL provider, the effective 
           test "$status" -eq 0
 '''
 
-COMPARE_STEP = r'''      - name: Compare repetitions and write manifest
+COMPARE_STEP = r'''      - name: Compare the clean and probed runs and write the manifest
         shell: bash
         run: |
           set -euo pipefail
-          cd Cingulum_Yale_MATLAB_Online/<DIR>/out
-          for suffix in <SUFFIXES>; do
-            stem="${suffix%:*}"
-            ext="${suffix#*:}"
-            cmp "${stem}_1.${ext}" "${stem}_2.${ext}"
-          done
-          # side_effects.txt is written last: this step runs only if every earlier step passed, and this line only
-          # if the repetitions are equal, so a job that any check refuses cannot contain NO_OBSERVED_WORD_EFFECT.
-          python3 -I ../verify_effective.py --side-effects .
-          sha256sum -- * > ../sha256_manifest.txt
-          mv ../sha256_manifest.txt .
+          cd Cingulum_Yale_MATLAB_Online/<DIR>
+          # side_effects.txt is the last thing finish writes. This step runs only if every earlier step passed, and
+          # finish writes the file only if its own checks pass, so a refused job cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
 '''
 
-STEPS = {2: CPU_STEP, 5: ENFORCE_STEP, 7: MATLAB_STEP, 8: QUALIFY_STEP, 9: COMPARE_STEP}
+UPLOAD_STEP = r'''      - name: Preserve original evidence and rejected CPU diagnostic
+        if: always()
+        id: original_artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: <ARTIFACT>-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: |
+            Cingulum_Yale_MATLAB_Online/<DIR>/out
+            Cingulum_Yale_MATLAB_Online/<DIR>/out_clean
+            Cingulum_Yale_MATLAB_Online/<DIR>/out_pair
+          if-no-files-found: warn
+          retention-days: 90
+'''
+
+STEPS = {2: CPU_STEP, 5: ENFORCE_STEP, 7: BEGIN_CLEAN_STEP, 8: CLEAN_STEP, 9: BEGIN_PROBED_STEP, 10: PROBED_STEP,
+         11: REOPEN_STEP, 12: QUALIFY_STEP, 13: COMPARE_STEP, 14: UPLOAD_STEP}
 
 # --- MATLAB -----------------------------------------------------------------------------------------------------
 # Each runner is its registered runner (unchanged on main since commit 58ae693) with exactly these replacements, so
@@ -191,12 +241,74 @@ RUNNER_EDITS = [
     ("for rep=1:2\n", WARM_AND_PROBE + "for rep=1:2\n"),
     ("assert(final_threads==1 && strcmp(final_mkl,'1') && strcmp(final_omp,'1') && strcmp(final_cbwr,'COMPATIBLE'));\n",
      "assert(final_threads==1 && strcmp(final_omp,'1') && strcmp(final_cbwr,'COMPATIBLE'));\n" + AFTER),
+    ("jsonencode(prov)); fclose(f);\n", "jsonencode(prov)); fclose(f);\nrun_receipt(out,'probed');\n"),
     ("    'run_id',getenv('GITHUB_RUN_ID'),",
      "    'effective_mkl_gate','pinned_provider_internal_getters_cbwr_auto_v2','expected_cbwr_effective_mode',2, ...\n"
      "    'mkl_provider',provider_before,'run_id',getenv('GITHUB_RUN_ID'),"),
 ]
 RUNNERS = {"mixed_regress_v1427_effective/run_v1427.m": ("mixed_regress_v1427/run_v1427.m", "v1427"),
            "gammaln_v1428_effective/run_v1428.m": ("gammaln_v1428/run_v1428.m", "v1428")}
+
+# The clean runners and clean_entry.m are the registered files with exactly these replacements (<v> is the version).
+CLEAN_EDITS = [
+    ("function run_<v>()\n",
+     "function run_<v>_clean()\n"
+     "% The clean run (Sam, 30 Nov 2026): run_<v>.m of the registered suite, with no warm-up, MEX compile, probe or\n"
+     "% addpath. The README lists each difference. Current MKL_NUM_THREADS is recorded only (MATLAB clears it).\n"),
+    ("assert(initial_threads==1 && strcmp(initial_mkl,'1') && strcmp(initial_omp,'1')",
+     "assert(initial_threads==1 && strcmp(initial_omp,'1')"),
+    ("entry=capture_entry(root);\nout=fullfile(root,'out');", "entry=clean_entry(root);\nout=fullfile(root,'out_clean');"),
+    ("assert(final_threads==1 && strcmp(final_mkl,'1') && strcmp(final_omp,'1')",
+     "assert(final_threads==1 && strcmp(final_omp,'1')"),
+    ("jsonencode(prov)); fclose(f);\n", "jsonencode(prov)); fclose(f);\nrun_receipt(out,'clean');\n"),
+]
+CLEAN_ENTRY_EDITS = [
+    ("function entry = capture_entry(root)\n",
+     "function entry = clean_entry(root)\n"
+     "% capture_entry.m of the registered suite, for the clean run: it writes to out_clean, and the current\n"
+     "% MKL_NUM_THREADS is recorded only (MATLAB clears it; Sam, 29 Nov 2026).\n"),
+    ("fullfile(root,'out','original_cpu.txt')", "fullfile(root,'out_clean','original_cpu.txt')"),
+    ("assert(isequal(initial,expected)&&isequal(current,expected));",
+     "assert(isequal(initial,expected)&&isequal(current(2:3),expected(2:3)));"),
+]
+# SHA-256 of the case loop: from the line "for rep=1:2" up to the line "final_threads=...". It is the same in the
+# registered, clean and probed runners.
+LOOP_SHA256 = {"v1427": "f95e4abca6cb0ee6d56648b2a2d71b361551b56c2c1e818bd6eca5b423b5a2c7",
+               "v1428": "3c389d7d39e43950a54a1700ad4309200387a767494c0e40c43664c46eb73487"}
+# The clean run's code, outside its comments, must contain none of these.
+NOT_IN_CLEAN = ["warmup", "mex(", "mex ", "mkl_probe", "wrapper_target", "check_effective_mkl", "addpath", "capture_entry",
+                "'out'", "system('mex", "eval(", "copyfile", "run("]
+
+# run_receipt.m without its comment lines.
+RECEIPT_CODE = r'''function run_receipt(out,role)
+fid=fopen('/proc/self/stat','rb'); assert(fid>=0,'Process stat unavailable');
+stat=strtrim(char(fread(fid,Inf,'*uint8').')); fclose(fid);
+fid=fopen('/proc/self/cmdline','rb'); assert(fid>=0,'Process command line unavailable');
+cmdline=fread(fid,Inf,'*uint8').'; fclose(fid);
+assert(~isempty(cmdline) && cmdline(end)==0,'Process command line malformed');
+argv=strsplit(char(cmdline(1:end-1)),char(0),'CollapseDelimiters',false);
+argv=argv(2:end);
+flags={'-singleCompThread','-batch','-r','-nodesktop','-nosplash','-noAppIcon', ...
+    '-nojvm','-nodisplay','-logfile','-sd','-useStartupFolderPref','-softwareopengl'};
+counts=zeros(1,numel(flags));
+for j=1:numel(flags); counts(j)=sum(strcmp(argv,flags{j})); end
+fid=fopen('/proc/self/maps','rb'); assert(fid>=0,'Process maps unavailable');
+maps=char(fread(fid,Inf,'*uint8').'); fclose(fid);
+mapped=unique(regexp(maps,'[^/\n]+\.mexa64(?=\s|$)','match'));
+folders=dir(fullfile(tempdir,'*_effective_mkl_probe'));
+[loaded_m,loaded_mex]=inmem;
+fid=fopen(fullfile(out,'run_receipt.tsv'),'w'); assert(fid>=0,'Cannot write the run receipt');
+fprintf(fid,'receipt\tv1\nrole\t%s\nstat\t%s\nrelease\t%s\ncmdline\tOK\nargc\t%d\n',role,stat,version,numel(argv)+1);
+for j=1:numel(flags); fprintf(fid,'flag\t%s\t%d\n',flags{j},counts(j)); end
+fprintf(fid,'other\t%d\n',numel(argv)-sum(counts));
+fprintf(fid,'probe_dirs\t%d\nprobe_on_path\t%d\n',numel(folders),contains(path,'_effective_mkl_probe'));
+for j=1:numel(loaded_m); fprintf(fid,'loaded_m\t%s\n',loaded_m{j}); end
+for j=1:numel(loaded_mex); fprintf(fid,'loaded_mex\t%s\n',loaded_mex{j}); end
+for j=1:numel(mapped); fprintf(fid,'mapped_mex\t%s\n',mapped{j}); end
+fprintf(fid,'receipt_end\n');
+assert(fclose(fid)==0,'Cannot write the run receipt');
+end
+'''
 
 # effective_warmup.m without its comment lines.
 WARMUP_CODE = r'''function effective_warmup(path)
@@ -270,17 +382,19 @@ assert(numel(unique(providers))==1, 'Mixed effective MKL providers');
 # bytes are pinned here separately). A reviewed change updates these by hand (sha256sum).
 WORKFLOW_SHA256 = {
     "matlab-r2026b-mixed-regress-v1427-effective-mkl.yml":
-        "10354ddedd8820d8b7e4659d700cc970af89116882c5da223c59998325a323e3",
+        "1b7a7732fde91e4a2c046b302104522ce4b95583526daf54140092e4f4ad56b2",
     "matlab-r2026b-gammaln-v1428-effective-mkl.yml":
-        "a73d77871396e46f4c23655b072bd31577fb3fe745fcb3af40ab4b26f4a4e6c5",
+        "85f56a80b659ccdcd9e7feff9062543e96adcea48ff33ef1dd4b596abfddacc3",
 }
 FILE_SHA256 = {
     "mixed_regress_v1427_effective/README.md":
-        "e88424479bf73efa3fbdea70cedf911b2fb542e9335095e3d1a158d80121e72b",
+        "01c9704283f6de3bce1c49b57bd1444fcc1e9fc9066f7f6a7245a28103116c07",
     "mixed_regress_v1427_effective/capture_entry.m":
         "184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6",
     "mixed_regress_v1427_effective/check_effective_mkl.m":
         "d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0",
+    "mixed_regress_v1427_effective/clean_entry.m":
+        "06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907",
     "mixed_regress_v1427_effective/effective_warmup.m":
         "3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d",
     "mixed_regress_v1427_effective/hash_loaded.py":
@@ -291,10 +405,16 @@ FILE_SHA256 = {
         "c29d6832946120378f36f4bec2fdc3bcd2bc9452a572c55fe2454d2c49f8a83d",
     "mixed_regress_v1427_effective/mkl_probe.c":
         "af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d",
+    "mixed_regress_v1427_effective/pair_gate.py":
+        "6f9b94b609764d8a56874ff9ac4d3fe74e0a6a9d676c06f34da9befe1b5f987c",
+    "mixed_regress_v1427_effective/run_receipt.m":
+        "9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be",
     "mixed_regress_v1427_effective/run_v1427.m":
-        "b5d3e12469a760eae72872c636b6dcbd320e0ace1dd191ac6c9fda1c3837c55c",
+        "650186f865a72382190557bc65984628ea8843f09e639a4d1cfc78707f191428",
+    "mixed_regress_v1427_effective/run_v1427_clean.m":
+        "4c9acf1fd5487a82224114a2f355395ff17f42e5324965ed59e734bf847768d8",
     "mixed_regress_v1427_effective/verify_effective.py":
-        "0afb94db5563c666420403c993db213ab8780b391fd6cf4cb103bf4fc093fcb9",
+        "fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b",
     "mixed_regress_v1427_effective/wrapper_static.sh":
         "c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f",
     "mixed_regress_v1427_effective/wrapper_target.c":
@@ -302,11 +422,13 @@ FILE_SHA256 = {
     "mixed_regress_v1427_effective/wrapper_target.py":
         "2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c",
     "gammaln_v1428_effective/README.md":
-        "d901ad90ed1ea40e7d3b39dc2b793752748a9feae816155fc9b4fbaa1830629b",
+        "e77b86689142d88977ca887bf72b97700aebd19a519b9332bb9f7da05d60fd77",
     "gammaln_v1428_effective/capture_entry.m":
         "184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6",
     "gammaln_v1428_effective/check_effective_mkl.m":
         "d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0",
+    "gammaln_v1428_effective/clean_entry.m":
+        "06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907",
     "gammaln_v1428_effective/effective_warmup.m":
         "3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d",
     "gammaln_v1428_effective/hash_loaded.py":
@@ -317,10 +439,16 @@ FILE_SHA256 = {
         "7bd3c360b806fa32bedc9299a0157b1b9e2377940a8a59b3808ecddef30d7702",
     "gammaln_v1428_effective/mkl_probe.c":
         "af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d",
+    "gammaln_v1428_effective/pair_gate.py":
+        "6f9b94b609764d8a56874ff9ac4d3fe74e0a6a9d676c06f34da9befe1b5f987c",
+    "gammaln_v1428_effective/run_receipt.m":
+        "9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be",
     "gammaln_v1428_effective/run_v1428.m":
-        "9dd25eccfa1e9ed9a6198ca4defa8cb166b2d1303fa429c821bf1dca41092a4c",
+        "96c3236951de1b16f2525000c4458e46e3391c03e7bcf8dda09682bc18c4ddf1",
+    "gammaln_v1428_effective/run_v1428_clean.m":
+        "6520a02303106f113a3c1fc545a27c6acf123b769abaab8edf8794b3fc2f7583",
     "gammaln_v1428_effective/verify_effective.py":
-        "0afb94db5563c666420403c993db213ab8780b391fd6cf4cb103bf4fc093fcb9",
+        "fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b",
     "gammaln_v1428_effective/wrapper_static.sh":
         "c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f",
     "gammaln_v1428_effective/wrapper_target.c":

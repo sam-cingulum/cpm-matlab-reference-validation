@@ -89,6 +89,7 @@ names=fieldnames(entry);
 for j=1:numel(names); prov.(names{j})=entry.(names{j}); end
 [~,cpu]=system('lscpu'); prov.lscpu=cpu;
 f=fopen(fullfile(out,'provenance.json'),'w'); assert(f>0); fprintf(f,'%s\n',jsonencode(prov)); fclose(f);
+run_receipt(out,'probed');
 end
 
 function h=hextext(s)
