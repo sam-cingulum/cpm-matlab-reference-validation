@@ -21,7 +21,7 @@ jobs:
       max-parallel: 6
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
-        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ${{ matrix.os }}
     env:
       CPM_MATRIX_OS: ${{ matrix.os }}
@@ -37,8 +37,8 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/mixed_regress_v1427_effective
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          cbc69db0574e55817fb5a747226cf13993e99f453b301ff116b3aa796c93ed92  README.md
-          91ab570979867640278702f21cde27342682506f4f8d2b2bdf69dbd51151d29d  capture_entry.m
+          e88424479bf73efa3fbdea70cedf911b2fb542e9335095e3d1a158d80121e72b  README.md
+          184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
@@ -46,10 +46,10 @@ jobs:
           c29d6832946120378f36f4bec2fdc3bcd2bc9452a572c55fe2454d2c49f8a83d  make_inputs.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
           b5d3e12469a760eae72872c636b6dcbd320e0ace1dd191ac6c9fda1c3837c55c  run_v1427.m
-          d47c5517af429cec77ecbb3dbbf9441c59805a0bb5f9b9a10105fd7525edfce8  verify_effective.py
+          0afb94db5563c666420403c993db213ab8780b391fd6cf4cb103bf4fc093fcb9  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
-          198c5b0c696eee939308ebc9a355915342ce07c5788f0f852445c754fc860f26  wrapper_target.c
-          b045a2fa6ff84384aacf660ea062bc12676c5cada7dabd97a6d1d6c674fb24c0  wrapper_target.py
+          9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
+          2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
           PINS
           )
           test "$(find "$d" -mindepth 1 | wc -l)" -eq 13
@@ -148,6 +148,9 @@ jobs:
             ext="${suffix#*:}"
             cmp "${stem}_1.${ext}" "${stem}_2.${ext}"
           done
+          # side_effects.txt is written last: this step runs only if every earlier step passed, and this line only
+          # if the repetitions are equal, so a job that any check refuses cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I ../verify_effective.py --side-effects .
           sha256sum -- * > ../sha256_manifest.txt
           mv ../sha256_manifest.txt .
       - name: Preserve original evidence and rejected CPU diagnostic

@@ -18,14 +18,17 @@
  * No setters, no calls into BLAS/LAPACK, no environment changes, no library
  * loading (RTLD_NOLOAD only). Offsets are relative to each object's load base.
  *
- * Double indirection (v1, 30 Nov 2026; run 46316546091 showed MATLAB's four wrappers
- * are exactly this): mov GOT(<entry>vector)(%rip),%rax; jmp *(%rax). The GOT slot holds
+ * Double indirection (v1, 30 Nov 2026): mov GOT(<entry>vector)(%rip),%rax; jmp *(%rax),
+ * the instructions of MATLAB's four wrappers in the static record of run 46316546091
+ * (README.md says what that record does not show). The GOT slot holds
  * the address of the wrapper's data variable <entry>vector (dgemm_vector, ...), and the
- * jump goes to the function pointer stored in that variable, which the wrapper's binder
- * fills at run time (after the first BLAS/LAPACK call). The GOT slot and then the variable
+ * jump goes to the function pointer stored in that variable, which is filled at run time
+ * (when and by what has not been observed). The GOT slot and then the variable
  * are only read, never written. The variable must lie in a readable, non-executable
- * mapping of a loaded object and must be the wrapper's own <entry>vector symbol (dlsym of
- * the wrapper handle), or the chain ends vector_foreign. A NULL slot is null_slot, an
+ * mapping of a loaded object. Its vector row says own only if it is the <entry>vector that
+ * dlsym finds from the wrapper handle and also lies in the wrapper library itself, because
+ * dlsym searches the wrapper's dependencies too. Otherwise the row says foreign, which the
+ * reader refuses. A NULL slot is null_slot, an
  * unmapped variable unmapped_vector, a NULL pointer null_vector, and a pointer that
  * still lies in the wrapper itself (an unfilled resolver stub) unfilled_vector. A filled
  * pointer is then followed like any other code address.
@@ -166,7 +169,7 @@ static void follow(FILE *out, const char *symbol, uintptr_t address, const char 
                 if (!vec) { fprintf(out, "target\t%s\tnull_slot\t%s\t%lx\n", symbol, slot_path, (unsigned long)(slot - slot_base)); return; }
                 if (!vector_owner(vec, vec_path, &vec_base)) { fprintf(out, "target\t%s\tunmapped_vector\t-\t-\n", symbol); return; }
                 fprintf(out, "vector\t%s\t%d\t%s\t%lx\t%s\n", symbol, hop, vec_path, (unsigned long)(vec - vec_base),
-                        own_vector && vec == own_vector ? "own" : "foreign");
+                        own_vector && vec == own_vector && strcmp(vec_path, wrapper) == 0 ? "own" : "foreign");
                 memcpy(&next, (const void *)vec, sizeof next);                                /* read only */
                 if (!next) { fprintf(out, "target\t%s\tnull_vector\t%s\t%lx\n", symbol, vec_path, (unsigned long)(vec - vec_base)); return; }
                 char fp_owner[PATH_MAX], fp_perms[5]; uintptr_t fp_base;

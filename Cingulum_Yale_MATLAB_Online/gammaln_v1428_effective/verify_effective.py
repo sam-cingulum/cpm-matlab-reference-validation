@@ -1,6 +1,7 @@
 """Workflow-side startup and effective-MKL gate for the V1427/V1428 originals (gate B, re-pinned 30 Nov 2026).
 
 Usage: python3 -I verify_effective.py <out-dir> <backend-rule> <matlab-root>
+       python3 -I verify_effective.py --side-effects <out-dir>      (the job's last act; see Side effects)
 
 This runs after hash_loaded.py, which is vendored byte for byte from main 7afd40db
 (effective_mkl_v1427_v1428/hash_loaded.py, the file the run-46316546091 gates used). It never computes
@@ -24,9 +25,19 @@ Owner rulings it carries (29 and 30 Nov 2026):
     is not decided here: it is the private scorer's preregistered 7763-first rule (README).
   * Side effects: warmup_before.bin (a fixed BLAS/LAPACK workload run before the probe is compiled or run)
     and warmup_after.bin (the same workload after the last probe and wrapper-target call) must be equal
-    bytes and of the exact size; then side_effects.txt is written as NO_OBSERVED_WORD_EFFECT. A difference
-    is a refusal, so a gate PASS includes "the instrumentation changed no word".
-  * argv census: exactly one -singleCompThread, one -batch in the pinned helper form, no -r.
+    bytes and of the exact size. A difference is a refusal, so a gate PASS includes "the instrumentation
+    changed no word". This run never writes side_effects.txt and removes one that is already there. The
+    workflow calls this script once more, as
+
+        python3 -I verify_effective.py --side-effects <out-dir>
+
+    only after every other check of the job has passed (this gate, the summary scripts' exit codes and the
+    byte-identical repetitions). That run repeats the same check and then writes side_effects.txt as
+    NO_OBSERVED_WORD_EFFECT. So a job that any check refuses cannot contain that line, but the file says
+    nothing about the other checks: a scorer must never rely on it alone.
+  * argv census: exactly one -singleCompThread, exactly one -batch and no -r. The form of the command after
+    -batch (MATCH, MISMATCH, ABSENT or AMBIGUOUS) is RECORD ONLY: no genuine run has shown MATLAB's own
+    unredacted token. Neither the counts nor the census arithmetic use the form.
   * Backend rule (one pinned workflow line, CPM_BACKEND_RULE):
       UNDECIDED            refuse.
       OWNS_ALL             backend_ownership.txt is BACKEND_PROVIDER_OWNS_ALL.
@@ -112,7 +123,7 @@ def census(out):
     counts = dict(zip(CENSUS_FLAGS, counts))
     require(argc - 1 == sum(counts.values()) + other and other >= 1, "argv arithmetic")
     require((counts["-singleCompThread"], counts["-batch"], counts["-r"]) == (1, 1, 0), "argv startup route")
-    require(body[-1][1] == "MATCH", "argv -batch command form")
+    # The batch_command row (the last one) is record only: it must be there, whatever form it names.
 
 
 def controls(out):
@@ -126,9 +137,10 @@ def controls(out):
             else:
                 require(found == [f"{boundary} {key}={value}"], f"{boundary} {key}")
     for prefix, value in (("MATLAB entry maxNumCompThreads=", "1"), ("MATLAB entry argv -singleCompThread count=", "1"),
-                          ("MATLAB entry argv -batch count=", "1"), ("MATLAB entry argv -r count=", "0"),
-                          ("MATLAB entry argv -batch command=", "MATCH")):
+                          ("MATLAB entry argv -batch count=", "1"), ("MATLAB entry argv -r count=", "0")):
         require([line for line in lines if line.startswith(prefix)] == [prefix + value], prefix)
+    # Record only, like the current MKL_NUM_THREADS: recorded exactly once, whatever form it names.
+    require(sum(line.startswith("MATLAB entry argv -batch command=") for line in lines) == 1, "-batch command record")
     models = [line[len("Model name:"):].strip() for line in lines if line.startswith("Model name:")]
     require(len(models) == 1 and APPROVED_CPU.fullmatch(models[0]) is not None,
             f"CPU model is not an approved AMD EPYC 7763 or 9V45: {models}")
@@ -136,10 +148,15 @@ def controls(out):
 
 
 def side_effects(out):
-    """The warm-up workload before and after the instrumentation: equal bytes, then the verdict file."""
+    """The warm-up workload before and after the instrumentation: equal bytes. It writes nothing."""
     before, after = (out / "warmup_before.bin").read_bytes(), (out / "warmup_after.bin").read_bytes()
     require(len(before) == 8 * WARMUP_WORDS, "warmup_before.bin size")
     require(before == after, "WORD_EFFECT_OBSERVED: warm-up words differ before and after the probes")
+
+
+def record_side_effects(out):
+    """The verdict file, after the same check once more. The workflow runs this only when every other check passed."""
+    side_effects(out)
     (out / "side_effects.txt").write_text("NO_OBSERVED_WORD_EFFECT\n")
 
 
@@ -193,6 +210,7 @@ def backend(out, rule, root, evidence, hl):
 
 def verify(out, rule, root, *, base=None, validator=None):
     """base: the directory every probed library must lie under (/opt/hostedtoolcache/MATLAB in a job)."""
+    (out / "side_effects.txt").unlink(missing_ok=True)      # only record_side_effects writes it, after every check
     hl = load("cpm_hash_loaded", validator or HERE / "hash_loaded.py")
     base = pathlib.PurePosixPath(base) if base is not None else hl.MATLAB_ROOT
     exact_text(out / "provider_qualification.txt", hl.QUALIFIED + "\n")
@@ -226,6 +244,11 @@ def main(argv):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--side-effects"]:
+            require(len(sys.argv) == 3, "usage: verify_effective.py --side-effects <out-dir>")
+            record_side_effects(pathlib.Path(sys.argv[2]))
+            print("SIDE_EFFECTS_RECORDED NO_OBSERVED_WORD_EFFECT")
+            sys.exit(0)
         provider, model = main(sys.argv)
     except (GateError, OSError, ValueError, IndexError, KeyError) as exc:
         print(f"EFFECTIVE_GATE_REFUSED: {exc}", file=sys.stderr)

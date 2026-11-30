@@ -101,7 +101,61 @@ def interposer(names, library):
             f"if(!h) abort(); {fill}}}\n")
 
 
-MAIN = r'''#include "wrapper_target.c"
+# A provider with more to point at: two unnamed functions, writable data and read-only data.
+PROVIDER_MORE = PROVIDER + """typedef int (*fn)(void);
+static int hidden_a(void){return 101;} static int hidden_b(void){return 102;}
+fn pick(int i){return i?hidden_b:hidden_a;}
+int provider_data[4]={1,2,3,4}; const int provider_rodata[4]={5,6,7,8};
+"""
+
+
+def real_wrapper(names, fill="", extra="", vectors=True, load=None, data="", text="", entry_before=""):
+    """MATLAB's recorded shape exactly: <name>vector is a global, size-0, untyped symbol in .data (as objdump -T shows
+    it), each entry is mov GOT(<name>vector)(%rip),%rax; jmp *(%rax), and a constructor runs `fill`.
+
+    vectors=False: the wrapper uses <name>vector but does not define it. load: what to load into rax instead
+    of the GOT slot. data, text: more assembly. entry_before: assembly placed right before the first entry."""
+    asm = data
+    if vectors:
+        asm += ".data\\n.balign 8\\n" + "".join(f".globl {n}vector\\n{n}vector:\\n .quad 0\\n" for n in names)
+    asm += ".text\\n"
+    for i, n in enumerate(names):
+        asm += (f"{entry_before if i == 0 else ''}.globl {n}\\n.type {n},@function\\n{n}:\\n"
+                f" mov {load or n + 'vector@GOTPCREL(%rip)'},%rax\\n jmp *(%rax)\\n"
+                + (text if i == 0 else "") + " .skip 16,0x90\\n")
+    decl = "".join(f"extern fn {n}vector;\n" for n in names)
+    return ("#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdlib.h>\n#include <sys/mman.h>\n"
+            "typedef int (*fn)(void);\ntypedef fn (*pickfn)(int);\n" + decl + extra
+            + "__attribute__((constructor)) static void init(void){" + fill + "}\n" + f'__asm__("{asm}");\n')
+
+
+def open_provider(provider):
+    return f'void *h=dlopen("{provider}",RTLD_NOW|RTLD_LOCAL); if(!h) abort(); '
+
+
+def fill_each(provider, names, expression="(fn)dlsym(h,\"{n}\")"):
+    """Store expression ({n} is the entry's name) in every vector of names."""
+    return open_provider(provider) + "".join(f"{n}vector={expression.replace('{n}', n)};" for n in names)
+
+
+BLAS, LAPACK = ["dgemm_", "ddot_"], ["dgeqrf_", "dpotrf_"]
+
+MAIN = r'''#define _GNU_SOURCE
+#include <sys/stat.h>
+static int test_stat(const char *path, struct stat *st);
+#define stat(path, st) test_stat(path, st)
+#include "wrapper_target.c"
+#undef stat
+#include <unistd.h>
+/* CPM_TEST_STAT=<ino|maj|min>:<path>: stat reports another inode or device for that file, as if the file now on
+   disk were not the one that is mapped. */
+static int test_stat(const char *path, struct stat *st){
+  int r=stat(path,st); const char *e=getenv("CPM_TEST_STAT");
+  if(r==0 && e && strcmp(e+4,path)==0){
+    if(!strncmp(e,"ino",3)) st->st_ino+=1;
+    else if(!strncmp(e,"maj",3)) st->st_dev=makedev(major(st->st_dev)+1,minor(st->st_dev));
+    else st->st_dev=makedev(major(st->st_dev),minor(st->st_dev)+1);}
+  return r;}
 int mxIsChar(const mxArray *a){return a!=0;}
 char *mxArrayToString(const mxArray *a){return strdup(a);}
 void mxFree(void *p){free(p);}
@@ -110,6 +164,10 @@ typedef int (*fn)(void);
 int main(int argc,char **argv){
   /* argv: root provider call(0/1) lib... (wrappers loaded RTLD_LAZY|RTLD_GLOBAL, like startup-linked MATLAB libraries) */
   for(int i=4;i<argc;i++) if(!dlopen(argv[i],RTLD_LAZY|RTLD_GLOBAL)) {fprintf(stderr,"%s\n",dlerror());return 3;}
+  /* CPM_TEST_MOVE=<path>: the loaded file is renamed, and a hard link to the same inode takes its old path. */
+  const char *move=getenv("CPM_TEST_MOVE");
+  if(move){char to[PATH_MAX]; snprintf(to,sizeof to,"%s.moved",move); unlink(to);
+    if(rename(move,to)||link(to,move)) return 4;}
   if(atoi(argv[3])){const char *n[4]={"dgemm_","ddot_","dgeqrf_","dpotrf_"};
     for(int i=0;i<4;i++){fn f=(fn)dlsym(RTLD_DEFAULT,n[i]); if(f) f();}}
   run_wrapper_target(stdout,argv[1],argv[2]); return 0;}
@@ -274,7 +332,7 @@ class WrapperTargetTests(unittest.TestCase):
         self.assertIn("\t48 8b 05".replace(" ", ""), raw)
         self.assertEqual(raw.count("\nvector\t"), 4)
         self.assertEqual(raw.count("\town\n"), 4)
-        self.assertIn("dgemm_=dgemm_ (export, 1 hops)", verdict)
+        self.assertRegex(verdict, r"dgemm_=dgemm_ \(export, offset [0-9a-f]+, 1 hops\)")
 
     def test_double_indirection_with_endbr64(self):
         verdict, raw = self.proven("deref_endbr")
@@ -313,6 +371,327 @@ class WrapperTargetTests(unittest.TestCase):
         self.assertIn("\tbnd_jmp_slot\t", raw)
         self.assertIn("\tf30f1efaf2ff25", raw)
 
+    # --- compiled cases in MATLAB's recorded shape -------------------------------------------------------------
+
+    def compiled(self, make, env=None):
+        """make(build, g, provider) -> the libraries to load, in order. env(g, phase) -> extra environment.
+
+        Returns the reader's verdict and both raw phase records; the mock run and the reader must both succeed."""
+        with tempfile.TemporaryDirectory(prefix="wrapper-target-real-") as tmp:
+            base = pathlib.Path(tmp).resolve()
+            build = Build(base)
+            root = base / "matlab"
+            g = root / "bin" / "glnxa64"
+            provider = build.lib(g / "mkl.so", PROVIDER_MORE, "-O0")
+            libs = [str(lib) for lib in make(build, g, provider)]
+            out = base / "out"
+            out.mkdir()
+            raw = {}
+            for phase in ("before", "after"):
+                r = subprocess.run([str(base / "probe"), str(root), str(provider), "0", *libs], capture_output=True,
+                                   text=True, env=dict(os.environ, **(env(g, phase) if env else {})))
+                self.assertEqual(r.returncode, 0, f"{phase}: the mock run failed ({r.returncode}) {r.stderr}")
+                raw[phase] = r.stdout
+                (out / f"wrapper_{phase}.tsv").write_text(r.stdout)
+                (out / f"mkl_{phase}.tsv").write_text(probe_records(provider))
+            flags = ["-I", "-O"] if self.optimize else ["-I"]
+            r = subprocess.run([sys.executable, *flags, str(HERE / "wrapper_target.py"), str(out), str(root)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return (out / "wrapper_target.txt").read_text(), raw
+
+    def real(self, blas=None, lapack=None):
+        """The four wrappers in MATLAB's shape, filled with the provider's exports; blas/lapack: keyword overrides."""
+        def make(build, g, provider):
+            libs = []
+            for lib, names, override in (("libmwblas.so", BLAS, blas), ("libmwlapack.so", LAPACK, lapack)):
+                options = override(provider, names) if override else {}
+                libs.append(build.lib(g / lib, real_wrapper(names, **({"fill": fill_each(provider, names)} | options)), "-O0"))
+            return libs
+        return make
+
+    def assert_unproven(self, verdict, reason, raw=""):
+        self.assertTrue(verdict.startswith("WRAPPER_TARGET_UNPROVEN: "), f"{verdict}{raw}")
+        self.assertIn(reason, verdict, raw)
+
+    def test_the_recorded_shape_is_proven(self):
+        verdict, raw = self.compiled(self.real())
+        self.assertTrue(verdict.startswith("WRAPPER_TARGETS_PROVIDER | "), verdict)
+        self.assertEqual(raw["before"], raw["after"])
+        self.assertEqual(raw["after"].count("\town\n"), 4)
+
+    def test_a_different_provider_function_in_the_after_phase_is_refused(self):
+        # Review finding B1: both targets are unnamed functions of the provider, so only the offset shows the change.
+        pick = lambda p, names: {"fill": fill_each(p, names, '((pickfn)dlsym(h,"pick"))(getenv("CPM_TEST_PICK")?1:0)')}
+        make = self.real(pick, pick)
+        verdict, raw = self.compiled(make)
+        self.assertTrue(verdict.startswith("WRAPPER_TARGETS_PROVIDER | "), verdict)
+        self.assertIn("dgemm_=- (internal, offset ", verdict)
+        verdict, raw = self.compiled(make, env=lambda g, phase: {"CPM_TEST_PICK": "1"} if phase == "after" else {})
+        targets = [[r for r in raw[p].split("\n") if r.startswith("target\tdgemm_\tprovider\t")] for p in ("before", "after")]
+        self.assertEqual([len(t) for t in targets], [1, 1])
+        self.assertTrue(all(t[0].endswith("\tr-xp\t-") for t in targets), targets)
+        self.assertNotEqual(targets[0], targets[1])
+        self.assertEqual(verdict, "WRAPPER_TARGET_UNPROVEN: dispatch chain changed across phases: "
+                         "dgemm_ (target); ddot_ (target); dgeqrf_ (target); dpotrf_ (target)\n")
+
+    def test_a_vector_defined_only_in_a_dependency_is_not_the_wrappers_own(self):
+        # Review finding B2: dlsym of the wrapper handle also searches the wrapper's dependencies.
+        def make(build, g, provider):
+            dep = build.lib(g / "libmwdep.so", "typedef int (*fn)(void);\n" + "".join(f"fn {n}vector;\n" for n in BLAS + LAPACK))
+            link = ["-Wl,--no-as-needed", str(dep), "-Wl,-rpath," + str(g)]
+            return [build.lib(g / lib, real_wrapper(names, fill_each(provider, names), vectors=False), "-O0", link)
+                    for lib, names in (("libmwblas.so", BLAS), ("libmwlapack.so", LAPACK))]
+        verdict, raw = self.compiled(make)
+        rows = [r.split("\t") for r in raw["after"].split("\n") if r.startswith("vector\t")]
+        self.assertEqual(len(rows), 4, raw["after"])
+        self.assertTrue(all(r[3].endswith("/libmwdep.so") for r in rows), rows)
+        self.assertEqual([r[5] for r in rows], ["foreign"] * 4)
+        self.assert_unproven(verdict, "dgemm_ vector is not the wrapper's own dgemm_vector", raw["after"])
+
+    def test_a_wrapper_bound_to_its_own_vector_is_proven_beside_an_interposer(self):
+        # An earlier global library defines the same names, but -Bsymbolic binds the wrapper to its own vectors. They
+        # are found from the wrapper handle; a global lookup would find the other library's. (--no-relax keeps the
+        # linker from turning the GOT load into an lea.)
+        def make(build, g, provider):
+            first = build.lib(g / "libmwinterpose.so", interposer(BLAS + LAPACK, provider))
+            return [first] + [build.lib(g / lib, real_wrapper(names, fill_each(provider, names)), "-O0",
+                                        ["-Wl,-Bsymbolic", "-Wl,--no-relax"])
+                              for lib, names in (("libmwblas.so", BLAS), ("libmwlapack.so", LAPACK))]
+        verdict, raw = self.compiled(make)
+        self.assertEqual(raw["after"].count("\town\n"), 4, raw["after"])
+        self.assertTrue(verdict.startswith("WRAPPER_TARGETS_PROVIDER | "), verdict)
+
+    def test_an_entry_point_defined_only_in_a_dependency_is_not_the_wrappers(self):
+        def make(build, g, provider):
+            dep = build.lib(g / "libmwdep.so", real_wrapper(BLAS, fill_each(provider, BLAS)), "-O0")
+            return [build.lib(g / "libmwblas.so", "int cpm_empty_wrapper;\n",
+                              link=["-Wl,--no-as-needed", str(dep), "-Wl,-rpath," + str(g)]),
+                    build.lib(g / "libmwlapack.so", real_wrapper(LAPACK, fill_each(provider, LAPACK)), "-O0")]
+        verdict, raw = self.compiled(make)
+        self.assertIn("\nentry_unavailable\tdgemm_\t", raw["after"])
+        self.assertIn("\nentry_unavailable\tddot_\t", raw["after"])
+        self.assert_unproven(verdict, "entry_unavailable dgemm_")
+
+    def test_an_entry_point_interposed_by_an_earlier_library_is_not_the_wrappers(self):
+        # The earlier library's dgemm_ is the global definition, though it also reaches the provider.
+        def make(build, g, provider):
+            return [build.lib(g / "libmwinterpose.so", real_wrapper(BLAS, fill_each(provider, BLAS)), "-O0"),
+                    build.lib(g / "libmwblas.so", real_wrapper(BLAS, fill_each(provider, BLAS)), "-O0"),
+                    build.lib(g / "libmwlapack.so", real_wrapper(LAPACK, fill_each(provider, LAPACK)), "-O0")]
+        verdict, raw = self.compiled(make)
+        self.assertIn("\nentry_unavailable\tdgemm_\t", raw["after"])
+        self.assertIn("\nentry\tdgeqrf_\t", raw["after"])
+        self.assert_unproven(verdict, "entry_unavailable dgemm_")
+
+    def test_another_function_of_the_provider_is_proven_and_recorded(self):
+        # Lead decision on review finding S2 (Sam's ruling): the wrapper must reach the qualified provider. There is no
+        # same-named-export rule, so the symbol, offset and export/internal flag are recorded for a reader to see.
+        verdict, raw = self.compiled(self.real(lambda p, names: {"fill": fill_each(p, names, '(fn)dlsym(h,"ddot_")')}))
+        self.assertTrue(verdict.startswith("WRAPPER_TARGETS_PROVIDER | "), verdict)
+        target = next(r for r in raw["after"].split("\n") if r.startswith("target\tdgemm_\t")).split("\t")
+        self.assertEqual(target[6], "ddot_")
+        self.assertIn(f"dgemm_=ddot_ (internal, offset {target[4]}, 1 hops)", verdict)
+        self.assertIn(f"ddot_=ddot_ (export, offset {target[4]}, 1 hops)", verdict)
+
+    def test_a_pointer_that_is_not_provider_code_is_unmapped(self):
+        # Every code address must lie in a mapping that is exactly r-x. Provider data has the provider's path, device
+        # and inode, so only the permissions tell it from code; the reason shows that the decoder itself refuses it.
+        page = ('void *p=dlsym(h,"pick"); mprotect((void*)((unsigned long)p & ~4095UL),4096,{}); '.format)
+        protect = lambda prot: (lambda p, names: {"fill": open_provider(p) + page(prot)
+                                                  + "".join(f"{n}vector=(fn)p;" for n in names)})
+        cases = {
+            "writable provider data": lambda p, names: {"fill": fill_each(p, names, '(fn)dlsym(h,"provider_data")')},
+            "read-only provider data": lambda p, names: {"fill": fill_each(p, names, '(fn)dlsym(h,"provider_rodata")')},
+            "provider code made writable": protect("PROT_READ|PROT_WRITE|PROT_EXEC"),
+            "provider code made unreadable": protect("PROT_EXEC"),
+            "anonymous executable memory": lambda p, names: {
+                "fill": "void *m=mmap(0,4096,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);"
+                        + "".join(f"{n}vector=(fn)m;" for n in names)},
+            "a wild address": lambda p, names: {"fill": "".join(f"{n}vector=(fn)0x1234;" for n in names)},
+        }
+        for label, options in cases.items():
+            with self.subTest(label=label):
+                verdict, raw = self.compiled(self.real(options))
+                self.assertIn("\ntarget\tdgemm_\tunmapped\t-\t-\t-\n", raw["after"])
+                self.assert_unproven(verdict, "dgemm_ ends unmapped in -")
+
+    def test_the_mapped_file_must_be_the_file_on_disk(self):
+        # inode, device major and device minor: the file now at the wrapper's path is not the mapped one.
+        for field in ("ino", "maj", "min"):
+            with self.subTest(field=field):
+                verdict, raw = self.compiled(self.real(), env=lambda g, phase, f=field: {
+                    "CPM_TEST_STAT": f"{f}:{g / 'libmwblas.so'}"})
+                self.assertIn("\nentry_unavailable\tdgemm_\t", raw["after"])
+                self.assert_unproven(verdict, "entry_unavailable dgemm_")
+
+    def test_the_mapped_path_must_be_the_objects_path(self):
+        # The loaded wrapper was renamed and a hard link took its path: same inode and device, another mapped path.
+        verdict, raw = self.compiled(self.real(), env=lambda g, phase: {"CPM_TEST_MOVE": str(g / "libmwblas.so")})
+        self.assertIn("\nentry_unavailable\tdgemm_\t", raw["after"])
+        self.assertIn("\nentry\tdgeqrf_\t", raw["after"])
+        self.assert_unproven(verdict, "entry_unavailable dgemm_")
+
+    # Two pages in .data of the wrapper, with 8 bytes that start 4 bytes before the second one.
+    PAGES = (".data\\n.balign 4096\\n.hidden pages\\n.globl pages\\npages: .skip 4092\\nacross: .quad 0\\n"
+             " .balign 4096\\nrawslot: .quad {}\\n")
+    EXTRA = 'extern char pages[] __attribute__((visibility("hidden")));\n'
+
+    def test_a_slot_that_is_not_fully_readable_is_never_read(self):
+        # Reading any of these bytes would crash the process, so a missing check shows up as a failed mock run.
+        for label, first in (("first page", 0), ("second page", 1)):
+            with self.subTest(label=label):
+                verdict, raw = self.compiled(self.real(lambda p, names, f=first: {
+                    "load": "across(%rip)", "data": self.PAGES.format("0"), "extra": self.EXTRA,
+                    "fill": fill_each(p, names) + f"mprotect(pages+{4096 * f},4096,PROT_NONE);"}))
+                self.assertIn("\ntarget\tdgemm_\tunmapped_slot\t", raw["after"])
+                self.assert_unproven(verdict, "dgemm_ ends unmapped_slot in")
+
+    def test_a_vector_that_is_not_fully_readable_is_never_read(self):
+        # rawslot sits after the two pages, so it stays readable; it holds the address of the 8 bytes.
+        for label, first in (("first page", 0), ("second page", 1)):
+            with self.subTest(label=label):
+                verdict, raw = self.compiled(self.real(lambda p, names, f=first: {
+                    "load": "rawslot(%rip)", "data": self.PAGES.format("across"), "extra": self.EXTRA,
+                    "fill": fill_each(p, names) + f"mprotect(pages+{4096 * f},4096,PROT_NONE);"}))
+                self.assertIn("\nslot\tdgemm_\t0\t", raw["after"])
+                self.assertIn("\ntarget\tdgemm_\tunmapped_vector\t", raw["after"])
+                self.assert_unproven(verdict, "dgemm_ ends unmapped_vector in")
+
+    def test_the_decoded_bytes_must_stay_in_executable_code(self):
+        # dgemm_'s nine bytes end exactly at a page end, and the next page is readable but not executable.
+        verdict, raw = self.compiled(self.real(lambda p, names: {
+            "entry_before": ".balign 4096\\n.skip 4087,0x90\\n",
+            "text": ".hidden pad\\n.globl pad\\npad: .skip 4096,0x90\\n",
+            "extra": 'extern char pad[] __attribute__((visibility("hidden")));\n',
+            "fill": fill_each(p, names) + "if((unsigned long)pad & 4095) abort(); mprotect(pad,4096,PROT_READ);"}))
+        self.assertIn("\nentry\tdgemm_\t", raw["after"])
+        self.assertNotIn("\nhop\tdgemm_\t", raw["after"])
+        self.assert_unproven(verdict, "dgemm_ ends unmapped in")
+
+    # --- the reader alone, on written records (no compiler) ----------------------------------------------------
+
+    def read(self, before=None, after=None, mkl=None, mkl_after=None):
+        """Run the reader on two good phases. Each edit maps the list of rows to the rows to write.
+
+        Every entry has two hops: its wrapper's double indirection, then a jump through libmwglue.so's slot."""
+        with tempfile.TemporaryDirectory(prefix="wrapper-target-read-") as tmp:
+            base = pathlib.Path(tmp).resolve()
+            root = base / "matlab"
+            g = root / "bin" / "glnxa64"
+            provider, glue, identity = f"{g}/mkl.so", f"{g}/libmwglue.so", "7\t8\t9"
+            rows = ["wrapper_target\tv1", f"provider\t-\t{provider}\t{identity}"]
+            for i, (name, lib) in enumerate(zip(BLAS + LAPACK, ["libmwblas.so"] * 2 + ["libmwlapack.so"] * 2)):
+                wrapper = f"{g}/{lib}"
+                rows += [f"wrapper\t{name}\t{wrapper}\t1\t{2 + i // 2}\t3", f"entry\t{name}\t{wrapper}\te339\tr-xp",
+                         f"hop\t{name}\t0\tmov_rax_jmp_deref\t{wrapper}\te339\t" + "488b05201e0000ff20".ljust(32, "0"),
+                         f"slot\t{name}\t0\t{wrapper}\t20160", f"vector\t{name}\t0\t{wrapper}\t21648\town",
+                         f"hop\t{name}\t1\tjmp_slot\t{glue}\t500\t" + "ff2500010000".ljust(32, "0"),
+                         f"slot\t{name}\t1\t{glue}\t600",
+                         f"target\t{name}\tprovider\t{provider}\t1141\tr-xp\t-", f"export\t{name}\t{provider}\t999"]
+            rows.append("wrapper_target_end")
+            probe = [f"library\t{provider}\t{identity}", f"digest\tprecheck\t{provider}\t{'a' * 64}\t9",
+                     f"query\tMKL_Get_Max_Threads\t1\t{provider}"]
+            out = base / "out"
+            out.mkdir()
+            for phase, edit, probe_edit in (("before", before, mkl), ("after", after, mkl_after or mkl)):
+                (out / f"wrapper_{phase}.tsv").write_text("\n".join(edit(list(rows)) if edit else rows) + "\n")
+                (out / f"mkl_{phase}.tsv").write_text("\n".join(probe_edit(list(probe)) if probe_edit else probe) + "\n")
+            flags = ["-I", "-O"] if self.optimize else ["-I"]
+            r = subprocess.run([sys.executable, *flags, str(HERE / "wrapper_target.py"), str(out), str(root)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return (out / "wrapper_target.txt").read_text()
+
+    @staticmethod
+    def swap(*changes):
+        """An edit: in the one row that starts with prefix, replace old (which it must hold) with new."""
+        def edit(rows):
+            for prefix, old, new in changes:
+                hits = [i for i, row in enumerate(rows) if row.startswith(prefix)]
+                assert len(hits) == 1 and rows[hits[0]].count(old) == 1, (prefix, old, hits)
+                rows[hits[0]] = rows[hits[0]].replace(old, new)
+            return rows
+        return edit
+
+    def test_written_records_are_proven_when_the_phases_agree(self):
+        verdict = self.read()
+        self.assertTrue(verdict.startswith("WRAPPER_TARGETS_PROVIDER | "), verdict)
+        self.assertIn(f"7:8 size=9 sha256={'a' * 64} | dgemm_=- (internal, offset 1141, 2 hops); ", verdict)
+
+    def test_every_field_of_the_chain_must_be_equal_across_phases(self):
+        # Review finding B1. Each edit leaves both phases well formed and changes the named fields of one entry.
+        hop1, slot1, target = "hop\t{n}\t1", "slot\t{n}\t1", "target\t{n}\t"
+        cases = {
+            "entry permissions": ([("entry\t{n}\t", "r-xp", "r-xs")], "entry"),
+            "entry and hop 0 offset": ([("entry\t{n}\t", "e339", "e440"), ("hop\t{n}\t0", "e339", "e440")], "entry, hops"),
+            "hop kind": ([(hop1, "\tjmp_slot\t", "\tbnd_jmp_slot\t")], "hops"),
+            "hop library": ([(hop1, "libmwglue.so", "libmwglue2.so")], "hops"),
+            "hop offset": ([(hop1, "\t500\t", "\t508\t")], "hops"),
+            "hop bytes": ([(hop1, "ff2500010000", "ff2500020000")], "hops"),
+            "slot library": ([(slot1, "libmwglue.so", "libmwglue2.so")], "slots"),
+            "slot offset": ([("slot\t{n}\t0", "\t20160", "\t20168")], "slots"),
+            "vector offset": ([("vector\t{n}\t", "\t21648\t", "\t21650\t")], "vectors"),
+            "target offset": ([(target, "\t1141\t", "\t114c\t")], "target"),
+            "target permissions": ([(target, "\tr-xp\t", "\tr-xs\t")], "target"),
+            "target symbol": ([(target, "\tr-xp\t-", "\tr-xp\tmkl_impl")], "target"),
+            "export offset": ([("export\t{n}\t", "\t999", "\t99a")], "export"),
+        }
+        for label, (changes, fields) in cases.items():
+            for name in BLAS + LAPACK:
+                for phase in ("before", "after"):
+                    with self.subTest(label=label, name=name, phase=phase):
+                        edit = self.swap(*[(prefix.replace("{n}", name), old, new) for prefix, old, new in changes])
+                        self.assertEqual(self.read(**{phase: edit}), "WRAPPER_TARGET_UNPROVEN: dispatch chain changed "
+                                         f"across phases: {name} ({fields})\n")
+                        if phase == "after":    # the same change in both phases is no change (the control)
+                            self.assertTrue(self.read(before=edit, after=edit).startswith("WRAPPER_TARGETS_PROVIDER | "))
+
+    def test_hop_0_must_be_the_entry_point_in_each_phase(self):
+        cases = {"entry offset": [("entry\tdgemm_\t", "e339", "aaaa")], "hop offset": [("hop\tdgemm_\t0", "e339", "aaaa")],
+                 "hop library": [("hop\tdgemm_\t0", "libmwblas.so", "libmwlapack.so")]}
+        for label, changes in cases.items():
+            edit = self.swap(*changes)
+            for phases in (("before",), ("after",), ("before", "after")):
+                with self.subTest(label=label, phases=phases):
+                    verdict = self.read(**{phase: edit for phase in phases})
+                    self.assertEqual(verdict, "WRAPPER_TARGET_UNPROVEN: " + "; ".join(
+                        f"wrapper_{phase}.tsv: dgemm_ hop 0 is not its entry point" for phase in phases) + "\n")
+
+    def test_a_vector_must_be_in_its_own_wrapper(self):
+        # Review finding B2, in the reader: "own" in another library under the root, the same in both phases.
+        for other in ("libmwdep.so", "libmwlapack.so"):
+            with self.subTest(other=other):
+                edit = self.swap(("vector\tdgemm_\t", "libmwblas.so", other))
+                self.assert_unproven(self.read(before=edit, after=edit),
+                                     "wrapper_before.tsv: dgemm_ vector is not in its wrapper: ")
+
+    def test_the_reader_checks_the_c_code_cannot_fail(self):
+        def hops(count):
+            def edit(rows):
+                rows = [r for r in rows if not r.startswith(("slot\tddot_", "vector\tddot_", "hop\tddot_"))]
+                at = next(i for i, r in enumerate(rows) if r.startswith("entry\tddot_"))
+                lib = rows[at].split("\t")[2]
+                return rows[:at + 1] + [f"hop\tddot_\t{i}\tjmp_rel32\t{lib}\te339\t{'e9'.ljust(32, '0')}"
+                                        for i in range(count)] + rows[at + 1:]
+            return edit
+        self.assertTrue(self.read(hops(8), hops(8)).startswith("WRAPPER_TARGETS_PROVIDER | "))
+        self.assert_unproven(self.read(hops(9), hops(9)), "ddot_ too many hops")
+        self.assert_unproven(self.read(hops(0), hops(0)), "ddot_ reached the provider without a decoded hop")
+        for label, old, new in (("permissions", "\tr-xp\t", "\trw-p\t"), ("offset", "\t1141\t", "\t0x1141\t"),
+                                ("path", "mkl.so", "mkl2.so")):
+            with self.subTest(label=label):
+                edit = self.swap(("target\tddot_\t", old, new))
+                self.assert_unproven(self.read(edit, edit), "ddot_ provider target record")
+
+    def test_the_probe_must_name_one_provider_in_both_phases(self):
+        digest = self.swap(("digest\t", "a" * 64, "b" * 64))
+        self.assert_unproven(self.read(mkl_after=digest), "qualified provider differs across phases")
+        for label, extra in (("digest", lambda rows: rows[1].replace("a" * 64, "b" * 64)),
+                             ("identity", lambda rows: rows[0].replace("\t7\t8\t9", "\t7\t8\t10"))):
+            with self.subTest(label=label):
+                self.assert_unproven(self.read(mkl=lambda rows, e=extra: rows + [e(rows)]),
+                                     "provider identity or digest not unique")
 
     def tamper(self, phase, old, new, reason, verdict_prefix="WRAPPER_TARGET_UNPROVEN: ", exit_code=0, deref=False):
         with tempfile.TemporaryDirectory(prefix="wrapper-target-tamper-") as tmp:

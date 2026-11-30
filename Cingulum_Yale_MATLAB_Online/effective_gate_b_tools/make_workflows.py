@@ -4,15 +4,16 @@
     python3 -I make_workflows.py           exit 1 unless both committed files equal what this would write
 
 The workflow pins every suite file by SHA-256 in its first step, so editing a suite file without regenerating its
-workflow breaks the dispatch by design (and test_workflows.py fails first). The replica count is the one
-parameter the lead decides; REPLICAS below is a proposal (see the PR body for its CPU-luck figures).
+workflow breaks the dispatch by design (and test_workflows.py fails first). Regenerating makes any change look
+consistent, so expected_text.py holds the reviewed text and hashes; this script never reads or writes it.
+REPLICAS (per workflow and OS) is the lead's decision of 30 Nov 2026; gate_b_luck.py has its CPU-luck figures.
 """
 import hashlib
 import pathlib
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-REPLICAS = 10
+REPLICAS = 14
 MAX_PARALLEL = 6
 
 TEMPLATE = r'''name: "MATLAB R2026b @V@ @TITLE@, effective MKL gate B"
@@ -152,6 +153,9 @@ jobs:
             ext="${suffix#*:}"
             cmp "${stem}_1.${ext}" "${stem}_2.${ext}"
           done
+          # side_effects.txt is written last: this step runs only if every earlier step passed, and this line only
+          # if the repetitions are equal, so a job that any check refuses cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I ../verify_effective.py --side-effects .
           sha256sum -- * > ../sha256_manifest.txt
           mv ../sha256_manifest.txt .
       - name: Preserve original evidence and rejected CPU diagnostic

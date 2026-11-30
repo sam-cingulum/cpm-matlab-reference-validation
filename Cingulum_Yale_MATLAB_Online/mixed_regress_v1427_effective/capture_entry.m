@@ -5,9 +5,11 @@ function entry = capture_entry(root)
 % OMP_NUM_THREADS and MKL_CBWR must be exact; current MKL_NUM_THREADS is
 % recorded only, because genuine MATLAB clears it (run 46140403066). The
 % effective one-thread and CBWR proof is the loaded-provider probe.
-% argv census (route from run 46140403066, pinned helper 9450d17e): exactly
-% one -singleCompThread, exactly one -batch in the helper's form, no -r.
-% No secret capture: only allowlisted keys and flag counts are written.
+% argv census: exactly one -singleCompThread, exactly one -batch, no -r.
+% Whether the token after -batch has the form of the pinned helper 9450d17e
+% (MATCH, MISMATCH, ABSENT or AMBIGUOUS) is recorded only, because no genuine
+% run has shown MATLAB's own unredacted token. The token itself is never written.
+% No secret capture: only allowlisted keys, flag counts and that form are written.
 cmdline_status='OK'; argv={};
 fid=fopen('/proc/self/cmdline','rb');
 if fid<0
@@ -77,7 +79,6 @@ assert(threads==1,'A single computational thread is required at entry');
 assert(single_count==1,'Exactly one -singleCompThread argument required');
 assert(batch_count==1,'Exactly one -batch argument required');
 assert(r_count==0,'The -r startup route is not allowed');
-assert(strcmp(batch_command,'MATCH'),'The -batch command is not the pinned helper form');
 entry=struct('proc_mkl_num_threads',initial{1},'proc_omp_num_threads',initial{2}, ...
     'proc_mkl_cbwr',initial{3},'current_entry_mkl_num_threads',current{1}, ...
     'argv_single_comp_thread_count',single_count,'argv_batch_count',batch_count, ...

@@ -149,6 +149,18 @@ class Fixture:
     def verify(self, rule):
         return self.run("verify_effective.py", rule, str(self.root))
 
+    def record_side_effects(self):
+        """The job's last act (the workflow runs it only after every other check has passed)."""
+        flags = ["-I", "-O"] if self.optimize else ["-I"]
+        return subprocess.run([sys.executable, *flags, str(self.suite / "verify_effective.py"), "--side-effects",
+                               str(self.out)], capture_output=True, text=True)
+
+    def replace(self, name, old, new):
+        """Replace the one occurrence of old in a generated file."""
+        text = (self.out / name).read_text()
+        assert text.count(old) == 1, (name, old, text.count(old))
+        (self.out / name).write_text(text.replace(old, new))
+
     def standard(self, rule="WRAPPER_TO_PROVIDER", **kw):
         glob = "wrappers" if rule == "WRAPPER_TO_PROVIDER" else "unresolved"
         self.phases(glob=glob, **{k: kw.pop(k) for k in ("before", "after") if k in kw})
@@ -173,12 +185,24 @@ class GateBTests(unittest.TestCase):
             fx.standard(rule, **kw)
             if edit:
                 edit(fx)
+            # N3: whatever refuses, the verdict file must not be there, not even one left over from before.
+            (fx.out / "side_effects.txt").write_text("NO_OBSERVED_WORD_EFFECT\n")
             result = fx.verify(rule)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("EFFECTIVE_GATE_REFUSED", result.stderr)
             self.assertIn(message, result.stderr)
+            self.assertFalse((fx.out / "side_effects.txt").exists(), f"side_effects.txt exists after: {message}")
 
-    def test_owns_all_passes_and_writes_side_effects(self):
+    def accepted(self, rule="WRAPPER_TO_PROVIDER", edit=None, **kw):
+        with tempfile.TemporaryDirectory() as temporary:
+            fx = self.fixture(temporary)
+            fx.standard(rule, **kw)
+            if edit:
+                edit(fx)
+            result = fx.verify(rule)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_owns_all_passes_and_side_effects_are_written_last(self):
         with tempfile.TemporaryDirectory() as temporary:
             fx = self.fixture(temporary)
             fx.standard("OWNS_ALL")
@@ -186,8 +210,11 @@ class GateBTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("EFFECTIVE_GATE_PASS", result.stdout)
             self.assertIn("cpu=AMD EPYC 7763 64-Core Processor", result.stdout)
-            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+            self.assertFalse((fx.out / "side_effects.txt").exists(), "verify must not write the verdict file")
             self.assertFalse((fx.out / "backend_wrappers.tsv").exists())
+            result = fx.record_side_effects()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
 
     def test_wrapper_rule_passes_only_with_the_proven_target(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -235,16 +262,73 @@ class GateBTests(unittest.TestCase):
         self.refused("MATLAB entry maxNumCompThreads=", cpu={"change": ("MATLAB entry maxNumCompThreads=1",
                                                                        "MATLAB entry maxNumCompThreads=2")})
 
-    def test_argv_census(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            fx = self.fixture(temporary)
-            fx.standard()
-            fx.census(counts={"-r": 1})
-            result = fx.verify("WRAPPER_TO_PROVIDER")
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("argv startup route", result.stderr)
-            fx.census(batch="MISMATCH")
-            self.assertIn("argv -batch command form", fx.verify("WRAPPER_TO_PROVIDER").stderr)
+    def test_wrong_argv_counts_are_refused(self):
+        # One -singleCompThread, one -batch and no -r, in the census and again in original_cpu.txt.
+        for flag, good, wrong in (("-singleCompThread", 1, 0), ("-singleCompThread", 1, 2), ("-batch", 1, 0),
+                                  ("-batch", 1, 2), ("-r", 0, 1), ("-r", 0, 2)):
+            with self.subTest(flag=flag, count=wrong):
+                self.refused("argv startup route", edit=lambda fx, f=flag, n=wrong: fx.census(counts={f: n}))
+                prefix = f"MATLAB entry argv {flag} count="
+                self.refused(prefix, cpu={"change": (f"{prefix}{good}", f"{prefix}{wrong}")})
+
+    def test_the_batch_command_form_is_record_only(self):
+        # Lead decision (S1): no genuine run has shown MATLAB's own unredacted token after -batch, so no form refuses.
+        # The two records are still there exactly once each.
+        prefix = "MATLAB entry argv -batch command="
+        for form in ("MATCH", "MISMATCH", "ABSENT", "AMBIGUOUS"):
+            with self.subTest(form=form):
+                self.accepted(edit=lambda fx, f=form: fx.census(batch=f), cpu={"change": (prefix + "MATCH", prefix + form)})
+                self.refused("argv startup route", edit=lambda fx, f=form: fx.census(counts={"-r": 1}, batch=f))
+                self.refused("argv startup route", edit=lambda fx, f=form: fx.census(counts={"-batch": 2}, batch=f))
+        self.refused("argv rows", edit=lambda fx: fx.replace("argv_census.tsv", "batch_command\tMATCH\n", ""))
+        self.refused("argv columns", edit=lambda fx: fx.replace("argv_census.tsv", "batch_command\tMATCH\n",
+                                                                "batch_command\tMATCH\textra\n"))
+        self.refused("-batch command record", cpu={"drop": prefix + "MATCH"})
+        self.refused("-batch command record", cpu={"extra": (prefix + "MISMATCH",)})
+
+    def test_the_census_must_be_whole(self):
+        for label, message, old, new in (
+                ("unreadable command line", "argv cmdline", "cmdline\tOK\n", "cmdline\tMALFORMED\n"),
+                ("another flag", "argv flags", "flag\t-nosplash\t0\n", "flag\t-nosplash2\t0\n"),
+                ("flags in another order", "argv flags", "flag\t-nodesktop\t0\nflag\t-nosplash\t0\n",
+                 "flag\t-nosplash\t0\nflag\t-nodesktop\t0\n"),
+                ("one argument too many", "argv arithmetic", "argc\t5\n", "argc\t6\n"),
+                ("one argument too few", "argv arithmetic", "argc\t5\n", "argc\t4\n"),
+                ("no other argument", "argv arithmetic", "argc\t5\n", "argc\t3\n")):
+            with self.subTest(label=label):
+                def edit(fx):
+                    fx.replace("argv_census.tsv", old, new)
+                    if label == "no other argument":
+                        fx.replace("argv_census.tsv", "other\t2\n", "other\t0\n")
+                self.refused(message, edit=edit)
+
+    def test_entry_points_must_be_executable_code(self):
+        for scope, name, message in (("provider", "ddot_", "provider-handle ddot_ owned by"),
+                                     ("global", "dgeqrf_", "global dgeqrf_ owned by")):
+            for perms in ("rw-p", "r--p", "rwxp"):
+                with self.subTest(scope=scope, perms=perms):
+                    edit = lambda rows: [r.replace("\tr-xp", "\t" + perms) if r.startswith(f"backend\t{scope}\t{name}\t") else r
+                                         for r in rows]
+                    self.refused(message, before=edit, after=edit)
+
+    def test_the_proof_must_name_this_provider(self):
+        # The reader's own line, changed in one place, as if wrapper_target.py had judged another provider. The file
+        # says the same, so only the head check can refuse it.
+        def other(position):
+            def edit(fx):
+                provider, (dev, inode, size) = str(fx.provider), fx.identity(fx.provider)
+                old = (f" {provider} ", f" {dev}:", f":{inode} ", f" size={size} ",
+                       f" sha256={fx.digest(fx.provider)[0]} ")[position]
+                new = (f" {provider}2 ", f" {dev + 1}:", f":{inode + 1} ", f" size={size + 1} ", f" sha256={'0' * 64} ")[position]
+                fx.replace("wrapper_target.txt", old, new)
+                path = fx.suite / "wrapper_target.py"
+                path.write_text(path.read_text().replace("\nif __name__ ==", "\n_compute = compute\n\n\n"
+                                "def compute(out, root):\n"
+                                f"    return _compute(out, root).replace({old!r}, {new!r}, 1)\n\n\nif __name__ ==", 1))
+            return edit
+        for position, label in enumerate(("path", "device", "inode", "size", "sha256")):
+            with self.subTest(label=label):
+                self.refused("WRAPPER_TARGET_UNPROVEN or not this provider", edit=other(position))
 
     def test_rules(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -297,9 +381,23 @@ class GateBTests(unittest.TestCase):
             fx.standard()
             (fx.out / "side_effects.txt").write_text("stale\n")
             self.assertEqual(fx.verify("WRAPPER_TO_PROVIDER").returncode, 0)
-            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+            self.assertFalse((fx.out / "side_effects.txt").exists())
+            good = (fx.out / "warmup_after.bin").read_bytes()
             (fx.out / "warmup_after.bin").unlink()
             self.assertEqual(fx.verify("WRAPPER_TO_PROVIDER").returncode, 1)
+            (fx.out / "warmup_after.bin").write_bytes(good)
+            self.assertEqual(fx.record_side_effects().returncode, 0)
+            self.assertEqual((fx.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+
+    def test_recording_side_effects_makes_the_same_check_again(self):
+        for after in (b"\x01" * (WARMUP_BYTES - 1) + b"\x02", b"\x01" * (WARMUP_BYTES - 8)):
+            with self.subTest(size=len(after)), tempfile.TemporaryDirectory() as temporary:
+                fx = self.fixture(temporary)
+                fx.warmups(after=after)
+                result = fx.record_side_effects()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("EFFECTIVE_GATE_REFUSED: WORD_EFFECT_OBSERVED", result.stderr)
+                self.assertFalse((fx.out / "side_effects.txt").exists())
 
     def test_wrapper_rule_needs_the_wrapper_proof(self):
         def drop_target(fx):
@@ -321,8 +419,15 @@ class GateBTests(unittest.TestCase):
                     f"target\tdgemm_\t{s}\t/x\t0" if r.startswith("target\tdgemm_\t") else r for r in rows])
 
     def test_wrapper_chain_must_not_change_across_phases(self):
-        self.refused("dispatch chain changed", wrapper_after=lambda rows: [
+        self.refused("dispatch chain changed across phases: dgemm_ (export)", wrapper_after=lambda rows: [
             r.rsplit("\t", 1)[0] + "\t101" if r.startswith("export\tdgemm_") else r for r in rows])
+        self.refused("dispatch chain changed across phases: ddot_ (slots)", wrapper_after=lambda rows: [
+            r.rsplit("\t", 1)[0] + "\t20168" if r.startswith("slot\tddot_") else r for r in rows])
+
+    def test_a_vector_outside_its_wrapper_is_refused(self):
+        moved = lambda rows: [r.replace("libmwblas.so", "libmwlapack.so") if r.startswith("vector\tdgemm_") else r
+                              for r in rows]
+        self.refused("dgemm_ vector is not in its wrapper", wrapper_before=moved, wrapper_after=moved)
 
     def test_wrapper_identity_must_match_the_file_on_disk(self):
         self.refused("identity differs from the file on disk", wrapper_before=lambda rows: [

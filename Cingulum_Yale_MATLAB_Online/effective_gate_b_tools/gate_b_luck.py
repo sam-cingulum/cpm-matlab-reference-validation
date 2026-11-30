@@ -17,6 +17,11 @@ MIXES = {
     "run 46316546091 (22/78, 13/78)": (F(22, 78), F(13, 78)),
     "poor (.25, .10)": (F(25, 100), F(10, 100)),
 }
+# Run 46316546091 again, per Ubuntu release: (7763 jobs, 9V45 jobs, all jobs), from identity.txt of its 78 jobs.
+# 22 of 39 jobs (56.4%) had an approved CPU on 22.04 and 13 of 39 (33.3%) on 24.04. The mixes above assume that both
+# releases draw from the same pool; these counts do not.
+PER_OS = {"ubuntu-22.04": (14, 8, 39), "ubuntu-24.04": (8, 5, 39)}
+WORKFLOWS = 2
 
 
 def cell_empty(mix, replicas):
@@ -37,13 +42,22 @@ def dispatch_unlucky(mix, replicas):
     return 1 - (1 - cell_empty(mix, replicas)) ** 4
 
 
-def table(replica_options=(1, 4, 6, 8, 10, 12)):
+def dispatch_unlucky_per_os(per_os, replicas):
+    """P(some cell of the dispatch has no approved CPU) when each OS has its own mix (one cell per workflow and OS)."""
+    lucky = F(1)
+    for p7, p9, jobs in per_os.values():
+        lucky *= (1 - cell_empty((F(p7, jobs), F(p9, jobs)), replicas)) ** WORKFLOWS
+    return 1 - lucky
+
+
+def table(replica_options=(1, 4, 6, 8, 10, 12, 14)):
     names = list(MIXES)
     lines = ["| replicas per OS | jobs (2 workflows) | " + " | ".join(f"unlucky dispatch, {n}" for n in names)
-             + " | " + " | ".join(f"7763 in a cell, {n}" for n in names) + " |",
-             "|---|---|" + "---|" * (2 * len(names))]
+             + " | unlucky dispatch, run 46316546091 per OS | " + " | ".join(f"7763 in a cell, {n}" for n in names) + " |",
+             "|---|---|" + "---|" * (2 * len(names) + 1)]
     for r in replica_options:
         cells = [f"{float(dispatch_unlucky(MIXES[n], r)) * 100:.2f}%" for n in names]
+        cells.append(f"{float(dispatch_unlucky_per_os(PER_OS, r)) * 100:.2f}%")
         pref = [f"{float(cell_prefers_7763(MIXES[n], r)) * 100:.1f}%" for n in names]
         lines.append(f"| {r} | {4 * r} | " + " | ".join(cells) + " | " + " | ".join(pref) + " |")
     return "\n".join(lines)

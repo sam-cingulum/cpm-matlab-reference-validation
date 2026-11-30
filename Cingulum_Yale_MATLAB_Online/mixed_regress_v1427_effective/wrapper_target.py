@@ -5,19 +5,26 @@ Usage: python3 -I wrapper_target.py <out-dir> <matlab-root>
 Reads wrapper_before.tsv and wrapper_after.tsv next to the 164b516 probe's
 mkl_before.tsv and mkl_after.tsv, and writes wrapper_target.txt:
 
-  WRAPPER_TARGETS_PROVIDER | <provider> <dev>:<inode> size=<size> sha256=<digest> | dgemm_=<symbol> (<kind>, <n> hops); ...
+  WRAPPER_TARGETS_PROVIDER | <provider> <dev>:<inode> size=<size> sha256=<digest> | dgemm_=<symbol> (<kind>, offset <offset>, <n> hops); ...
 
 only if, in both phases, every entry point (dgemm_, ddot_ in libmwblas.so;
 dgeqrf_, dpotrf_ in libmwlapack.so) is the global definition in its wrapper,
-and its decoded dispatch chain (at most 8 hops, every hop in an executable
+and its decoded dispatch chain (at most 8 hops, the first one at the entry
+point itself, every hop in an executable
 mapping of an object under the MATLAB root, every slot read from a loaded
 object) ends in an executable mapping of the qualified provider. MATLAB's real wrappers
 are double indirections (mov GOT(<entry>vector)(%rip),%rax; jmp *(%rax)): the slot holds
 the address of the wrapper's own <entry>vector variable (a "vector" record whose last
-column must be "own"), and the function pointer stored in that variable is the next hop. The provider
+column must be "own" and whose library must be that entry point's wrapper), and the
+function pointer stored in that variable is the next hop. The provider
 is the one the probe qualified in the same phase: same path, device, inode and
 size as its library record, and its in-process digest is reported. Wrapper
-identities must be equal across phases. Anything else writes
+identities and whole chains (the entry, every hop, slot and vector, the target and the
+provider's export) must be equal across phases.
+
+This shows that each wrapper reaches the provider, not that it reaches the provider's
+same-named function. <symbol>, <offset> and <kind> record which function it is: export
+if it is the provider's same-named export, else internal. Anything else writes
 WRAPPER_TARGET_UNPROVEN: <reasons>. Unknown records are rejected. Exit 1 only
 when the files cannot be read or parsed; the verdict line is the result.
 """
@@ -41,6 +48,8 @@ ENDS = {"null_slot": "the GOT slot is NULL", "unmapped_vector": "the vector vari
 EXECUTABLE = re.compile(r"r-x[ps]")
 OFFSET = re.compile(r"[0-9a-f]+")
 MAX_HOPS = 8
+# Everything recorded about one entry point's chain. Every field must be equal in the two phases.
+CHAIN_FIELDS = ("entry", "hops", "slots", "vectors", "target", "export")
 PROVEN = "WRAPPER_TARGETS_PROVIDER"
 
 
@@ -98,7 +107,7 @@ def phase(path, root, provider, provider_id):
                 raise ValueError(f"{path.name}: entry record")
             check(row[2] == wrappers[current][0] and OFFSET.fullmatch(row[3]) and EXECUTABLE.fullmatch(row[4]),
                   f"{path.name}: {current} entry not executable code of its wrapper")
-            chains[current]["entry"] = row[3]
+            chains[current]["entry"] = row[2:]
         elif kind == "hop":
             if len(row) != 7 or row[1] != current or chains[current]["target"] is not None:
                 raise ValueError(f"{path.name}: hop record")
@@ -125,6 +134,7 @@ def phase(path, root, provider, provider_id):
                   and OFFSET.fullmatch(row[4]) and row[5] in ("own", "foreign"), f"{path.name}: {current} vector")
             check(under(row[3], root), f"{path.name}: {current} vector outside MATLAB root: {row[3]}")
             check(row[5] == "own", f"{path.name}: {current} vector is not the wrapper's own {current}vector")
+            check(row[3] == wrappers[current][0], f"{path.name}: {current} vector is not in its wrapper: {row[3]}")
             c["vectors"].append(row[2:])
         elif kind == "target":
             if len(row) < 3 or row[1] != current or chains[current]["target"] is not None:
@@ -152,9 +162,28 @@ def phase(path, root, provider, provider_id):
         check(len(target) == 5 and target[1] == provider and OFFSET.fullmatch(target[2]) and EXECUTABLE.fullmatch(target[3]),
               f"{path.name}: {name} provider target record")
         check(c["hops"], f"{path.name}: {name} reached the provider without a decoded hop")
-        same = "export" if target[2] == exports[name] else "internal"
-        result[name] = (target[4], same, len(c["hops"]))
+        # A hop is [kind, library, offset, bytes] and the entry is [library, offset, permissions].
+        check([hop[1:3] for hop in c["hops"][:1]] == [c["entry"][:2]], f"{path.name}: {name} hop 0 is not its entry point")
+        result[name] = dict(c, export=exports[name])
     return wrappers, result
+
+
+def changed_chains(before, after):
+    """Every entry point whose chain differs between the phases, with the fields that differ."""
+    changed = []
+    for name in ENTRY:
+        fields = [field for field in CHAIN_FIELDS if before[name][field] != after[name][field]]
+        if fields:
+            changed.append(f"{name} ({', '.join(fields)})")
+    return changed
+
+
+def described(name, chain):
+    """The provider address one entry point reaches: its symbol ("-" if unnamed), whether it is the provider's
+    same-named export, its offset from the provider's load base, and the number of hops."""
+    _, _, offset, _, symbol = chain["target"]
+    kind = "export" if offset == chain["export"] else "internal"
+    return f"{name}={symbol} ({kind}, offset {offset}, {len(chain['hops'])} hops)"
 
 
 def compute(out, root):
@@ -175,13 +204,15 @@ def compute(out, root):
             reasons.append(str(exc))
     if not reasons and seen_wrappers[0] != seen_wrappers[1]:
         reasons.append("wrapper identity changed across phases")
-    if not reasons and summary["before"] != summary["after"]:
-        reasons.append("dispatch chain changed across phases")
+    if not reasons:
+        changed = changed_chains(summary["before"], summary["after"])
+        if changed:
+            reasons.append("dispatch chain changed across phases: " + "; ".join(changed))
     if reasons:
         text = "WRAPPER_TARGET_UNPROVEN: " + "; ".join(reasons) + "\n"
     else:
         provider, (dev, inode, size), digest = ident
-        chain = "; ".join(f"{n}={s} ({kind}, {hops} hops)" for n, (s, kind, hops) in summary["after"].items())
+        chain = "; ".join(described(name, c) for name, c in summary["after"].items())
         text = f"{PROVEN} | {provider} {dev}:{inode} size={size} sha256={digest} | {chain}\n"
     return text
 
