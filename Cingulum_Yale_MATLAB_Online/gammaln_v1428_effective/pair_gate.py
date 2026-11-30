@@ -79,7 +79,8 @@ PROVENANCE = {"classification", "V12", "release", "blas", "lapack", "mkl_cbwr", 
 PROBED_PROVENANCE = {"effective_mkl_gate", "expected_cbwr_effective_mode", "mkl_provider",
                      "current_entry_mkl_num_threads", "argv_batch_count", "argv_r_count", "argv_argc",
                      "argv_batch_command"}
-RECORD_ONLY = {"initial_mkl_num_threads", "final_mkl_num_threads"}      # MATLAB clears the variable (Sam, 29 Nov)
+# MATLAB clears MKL_NUM_THREADS (Sam, 29 Nov). The BLAS and LAPACK version text may be read before MKL is loaded.
+RECORD_ONLY = {"initial_mkl_num_threads", "final_mkl_num_threads", "blas", "lapack"}
 
 
 def sha256(path):

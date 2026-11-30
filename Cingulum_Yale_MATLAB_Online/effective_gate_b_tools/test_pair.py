@@ -6,6 +6,7 @@ outputs written where the two MATLAB runs would write them, in the order of the 
 Run:  python3 -I test_pair.py   and   python3 -I -O test_pair.py
 """
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -246,6 +247,15 @@ class PairTests(unittest.TestCase):
         self.ok(job.reopen())
         self.ok(job.finish())
 
+    def test_a_pair_passes_when_either_version_text_differs(self):
+        # The BLAS and LAPACK version text is recorded only: the clean run may read it before MKL is loaded.
+        for version in self.versions:
+            for key in ("blas", "lapack"):
+                with self.subTest(version=version, key=key):
+                    job = self.whole(version, probed={"provenance": {key: "other"}})
+                    self.ok(job.finish())
+                    self.assertEqual((job.out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+
     # --- results --------------------------------------------------------------------------------------------------
     def test_one_different_byte_in_any_result_of_either_run_is_refused(self):
         for version in self.versions:
@@ -268,26 +278,39 @@ class PairTests(unittest.TestCase):
                         self.not_ok(job.finish(), "clean run")
                         self.assertFalse((job.out / "side_effects.txt").exists())
 
-    def test_words_that_differ_only_between_the_runs_are_refused(self):
+    def change_result(self, path):
+        """A change that every check but the comparisons accepts."""
+        if path.name.startswith("fields"):
+            text = path.read_text()     # the class of one row, which check_results doesn't check
+            self.assertEqual(text.count("\n1,b,3,1,single,4\n"), 1)
+            path.write_text(text.replace("\n1,b,3,1,single,4\n", "\n1,b,3,1,double,4\n"))
+        else:
+            add_byte_flip(path, 0 if path.name.startswith("words") else -2)
+
+    def test_results_that_differ_only_between_the_runs_are_refused(self):
         # Both repetitions of the probed run agree with each other, so only the clean-probed comparison can refuse.
-        def edit(job):
-            for rep in (1, 2):
-                add_byte_flip(job.out / f"words_{rep}.bin", 0)
-        self.refused("WORD_EFFECT_OBSERVED: words_1.bin differs between the clean and the probed run", edit)
+        for version in self.versions:
+            for stem in ("words_{}.bin", "status_{}.tsv") + (("fields_{}.csv",) if version == "v1427" else ()):
+                def edit(job):
+                    for rep in (1, 2):
+                        self.change_result(job.out / stem.format(rep))
+                with self.subTest(version=version, stem=stem):
+                    self.refused(f"WORD_EFFECT_OBSERVED: {stem.format(1)} differs between the clean and the probed run",
+                                 edit, version)
 
     def test_results_that_differ_only_between_the_repetitions_are_refused(self):
         # The clean and probed runs agree on every file, so only each run's own repetition check can refuse.
         for version in self.versions:
-            names = ("words_2.bin", "status_2.tsv")
+            names = ("words_2.bin", "status_2.tsv") + (("fields_2.csv",) if version == "v1427" else ())
             for name in names:
                 with self.subTest(version=version, name=name):
                     job = self.job(version)
                     self.ok(job.begin_clean())
                     job.run_clean()
-                    add_byte_flip(job.clean / name, -2)
+                    self.change_result(job.clean / name)
                     self.ok(job.begin_probed())
                     job.run_probed()
-                    add_byte_flip(job.out / name, -2)
+                    self.change_result(job.out / name)
                     self.ok(job.reopen())
                     self.not_ok(job.finish(), f"{name.replace('2', '1')} and {name} of the clean run differ")
 
@@ -487,6 +510,21 @@ class PairTests(unittest.TestCase):
         self.not_ok(job.finish(), "out_pair: missing [], extra ['out_clean_sealed']")
 
     # --- records --------------------------------------------------------------------------------------------------
+    def test_the_recorded_variables_are_exactly_these(self):
+        names = ["GITHUB_SHA", "GITHUB_REF", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB", "GITHUB_REPOSITORY",
+                 "RUNNER_OS", "RUNNER_ARCH", "RUNNER_NAME", "ImageOS", "ImageVersion", "CPM_MATRIX_OS",
+                 "CPM_BACKEND_RULE", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "MKL_CBWR", "MKL_VERBOSE", "MKL_DYNAMIC",
+                 "MKL_DOMAIN_NUM_THREADS", "MKL_DEBUG_CPU_TYPE", "MKL_ENABLE_INSTRUCTIONS", "OMP_DYNAMIC",
+                 "KMP_AFFINITY", "BLAS_VERSION", "LAPACK_VERSION", "LD_LIBRARY_PATH", "LD_PRELOAD", "MATLABPATH",
+                 "MATLAB_PREFDIR", "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
+        self.assertEqual(len(names), 34)
+        for version in self.versions:
+            with self.subTest(version=version):
+                spec = importlib.util.spec_from_file_location("pair_gate", ONLINE / DIRS[version] / "pair_gate.py")
+                pair_gate = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pair_gate)
+                self.assertEqual(list(pair_gate.ENVIRONMENT), names)
+
     def test_the_job_must_be_the_same_for_both_runs(self):
         for label, begin in (
                 ("commit", dict(env={"GITHUB_SHA": "d" * 40})), ("run", dict(env={"GITHUB_RUN_ID": "12"})),
@@ -585,8 +623,8 @@ class PairTests(unittest.TestCase):
 
     def test_provenance_must_match_and_name_this_job(self):
         for key, value in (("run_id", "12"), ("public_commit", "d" * 40), ("cases", 1), ("release", "x"),
-                           ("blas", "other"), ("final_threads", 2), ("job_os", "ubuntu-22.04"), ("extra", 1),
-                           ("lapack", None)):
+                           ("final_threads", 2), ("job_os", "ubuntu-22.04"), ("extra", 1),
+                           ("lapack", None), ("blas", None)):
             for role in ("clean", "probed"):
                 with self.subTest(key=key, role=role):
                     self.refused("provenance", **{role: {"provenance": {key: value}}})

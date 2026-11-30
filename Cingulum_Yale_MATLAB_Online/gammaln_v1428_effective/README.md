@@ -10,7 +10,7 @@ This directory supersedes `../gammaln_v1428/` for acquisition only. The inputs a
 `input_sha256.txt` are byte copies, and the case loop is
 unchanged in `run_v1428_clean.m` (the clean run) and `run_v1428.m` (the probed run). What changed is the gate.
 
-## What the gate requires (rulings of Sam, 29 and 30 Nov 2026)
+## What the gate requires (rulings of Sam, 29 and 30 Nov 2026, and decisions made for this gate)
 
 - **No PATH shim.** The MathWorks action launches MATLAB directly; the workflow pins the action bundles, the
   original `libmwmathspec.so` and the one MKL build (`mkl.so`, size 59532072, SHA-256 `afbb1eb0...7d04`).
@@ -21,6 +21,10 @@ unchanged in `run_v1428_clean.m` (the clean run) and `run_v1428.m` (the probed r
   AMBIGUOUS; never the command itself), because no genuine run has shown MATLAB's own unredacted token.
 - **Threads.** In process, before and after: `mkl_serv_get_max_threads`, `mkl_serv_domain_get_max_threads` (BLAS,
   LAPACK) are 1, and `mkl_serv_get_dynamic` is 0 or 1 and unchanged. Getters only, never a setter.
+  Gate B keeps `MKL_VERBOSE` off: the backup record (`NThr:1`) is in the verbose-only jobs of step (b)'s run
+  46316546091, and they do not cover the calculations that only Gate B uses (ruled by Sam, 30 Nov 2026).
+  `maxNumCompThreads` must also be 1 in both runs. That check comes from the registered suites and is not part of
+  the ruling, which only records it as backup.
 - **CBWR.** `MKL_CBWR_Get(BRANCH)` and `MKL_CBWR_Get(ALL)` both report AUTO (2) before and after: the effective mode,
   not the COMPATIBLE label. The version string names oneMKL 2025.3 build 20251007.
 - **CPU.** A job on any CPU but AMD EPYC 7763 or 9V45 refuses before MATLAB starts, and `verify_effective.py` checks
@@ -92,7 +96,9 @@ that state, because doing so would make the two runs differ. The seal covers thi
    and `libmwmathspec.so`.
 2. `begin-probed` needs a complete clean run and refuses if any probed output or a probe folder already exists, so no
    probe was compiled during the clean run. It makes the same record again and lists each clean file's size, hash,
-   inode and times. It then moves `out_clean/` out of this directory with mode 000, so the probed run can't read it.
+   inode and times. It then moves `out_clean/` out of this directory with mode 000. Code running as the
+   same user could still change the mode, read the files and change the mode back without the seal showing it. The
+   pinned code never does that.
 3. `reopen` always runs. It records whether the folder was still closed and moves it back, so that the evidence is
    uploaded even if a later step fails.
 4. `finish` runs only if every earlier step passed. It checks the seal and the exact files. Each must be a regular
@@ -102,19 +108,24 @@ that state, because doing so would make the two runs differ. The seal covers thi
    match, and the case counts must match the file sizes. Last, it makes the comparisons above. CPU records are compared
    without the clock-speed fields (any `lscpu` field ending in `MHz`), because those change by the second.
 
-Record only, and never compared: the current MKL_NUM_THREADS, its two copies in `provenance.json`, and the form of the
-`-batch` command.
+Record only, and never compared: the current MKL_NUM_THREADS, its two copies in `provenance.json`, the BLAS and LAPACK
+version text in `provenance.json`, and the form of the `-batch` command.
 
 **The clean run's receipt.** Both runs call `run_receipt.m` after the last case and after `provenance.json`. It records
 the process and its start time, the release, the argv flag counts, the probe folders in `tempdir`, whether one is on
 the path, and the loaded functions and MEX files. `finish` refuses a clean run that loaded `effective_warmup`,
-`check_effective_mkl`, `mkl_probe` or `wrapper_target`, mapped one of their MEX files, or had a probe folder. MATLAB
+`check_effective_mkl`, `mkl_probe` or `wrapper_target`, mapped one of their MEX files, or had a probe folder. Nothing
+requires the probed run's lists to contain those names, so they don't prove that the name check works. MATLAB
 might load `addpath` or `mex` by itself, so those names don't refuse. The main proof that the clean run has no
-warm-up, MEX compile, probe or `addpath` is its pinned source, which the tests check line by line. The receipt and the
+warm-up, MEX compile, probe or probe-folder `addpath` is its pinned source, which the tests check line by line. The
+pinned `run-command` action adds its own `plugins` folder to MATLAB's path in both runs. The receipt and the
 missing probe folder support it. Functions cleared from memory before the receipt would not be listed.
-`out_pair/clean_receipt.json` sums up the clean run: release, flag counts, initial process environment, CPU, pinned
-hashes, cases, repetitions and result hashes. **The clean run's receipt does not prove the effective MKL settings. Only
-the probed run does.**
+`out_pair/clean_receipt.json` sums up the clean run: release, flag counts, initial process environment, CPU, the suite,
+input, `mkl.so` and `libmwmathspec.so` hashes from its start record, cases, repetitions and result hashes. **The clean
+run's receipt does not prove the effective MKL settings. Only the probed run does.** **Which `mkl.so` the clean run
+loaded is inferred, not proven**, because its receipt doesn't record it. The inference rests on the file pinned before
+any run, the matching file hashes before each run, the matching release and start records, and the probed run's proof
+of its own provider.
 
 ### Every difference between the registered suite and the clean run
 
@@ -149,7 +160,7 @@ these changes. Nothing is added before the cases.
 The limits use what similar runs took. The MATLAB step of V1422 to V1425, with two repetitions each, took 17, 13, 9 and
 5 s (runs 45932656059, 45935975850, 46075683724 and 46103640544). Their cases differ from these, so they show only the
 scale. In step (b) (run 46316546091, 35 successful jobs), one MATLAB start with its measurements took 5 to 11 s,
-including the probe compile in the query jobs. `setup-matlab` took 54 to 111 s and checkout 5 to 15 s. Each whole job
+including the probe compile in the query jobs. `setup-matlab` took 54 to 111 s and checkout 5 to 14 s. Each whole job
 took 74 to 143 s.
 
 | Part | Limit | Why |

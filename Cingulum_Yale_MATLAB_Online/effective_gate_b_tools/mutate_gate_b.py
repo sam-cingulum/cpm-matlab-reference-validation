@@ -158,6 +158,8 @@ PAIR_MUTANTS = [
     ('require(not differ, f"provenance', 'require(True, f"provenance'),
     ('require(not wrong, ', 'require(True, '),
     ('PROVENANCE - RECORD_ONLY - {"lscpu"}', 'PROVENANCE - {"lscpu"}'),
+    ('"final_mkl_num_threads", "blas", "lapack"}', '"final_mkl_num_threads", "lapack"}'),
+    ('"final_mkl_num_threads", "blas", "lapack"}', '"final_mkl_num_threads", "blas"}'),
     ('require(cpus[0] == cpus[1], ', 'require(True, '),
     ('require(model_of(cpus[0]) == model_of(record["cpu"]), ', 'require(True, '),
     # results: case counts, sizes and every comparison
@@ -169,7 +171,12 @@ PAIR_MUTANTS = [
     ('require((folder / first).read_bytes() == (folder / second).read_bytes(),', 'require(True,'),
     ('    for label, folder in (("clean", clean), ("probed", probed)):\n        for name', '    for label, folder in (("probed", probed),):\n        for name'),
     ('    for label, folder in (("clean", clean), ("probed", probed)):\n        for name', '    for label, folder in (("clean", clean),):\n        for name'),
+    ('require((folder / first).read_bytes() == (folder / second).read_bytes(),',
+     'require("fields" in first or (folder / first).read_bytes() == (folder / second).read_bytes(),'),
     ('require((clean / name).read_bytes() == (probed / name).read_bytes(),', 'require(True,'),
+    *(('require((clean / name).read_bytes() == (probed / name).read_bytes(),',
+       f'require("{kind}" in name or (clean / name).read_bytes() == (probed / name).read_bytes(),')
+      for kind in ("status", "fields")),
     ('    check_same_results(suite, config)\n    ve', '    ve'),
     # traces of the probes in the clean run
     ('require(not traces, ', 'require(True, '),

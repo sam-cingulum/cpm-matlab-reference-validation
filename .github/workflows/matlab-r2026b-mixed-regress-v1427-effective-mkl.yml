@@ -37,7 +37,7 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/mixed_regress_v1427_effective
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          01c9704283f6de3bce1c49b57bd1444fcc1e9fc9066f7f6a7245a28103116c07  README.md
+          1b681d0112302353d74031683b346976280f01727964273b0d1509e09439662d  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
           06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
@@ -46,7 +46,7 @@ jobs:
           1655e2f20e6bb466a77c64a0dd3f83543d9b5114a32d3359a246e2856ced3c5e  input_sha256.txt
           c29d6832946120378f36f4bec2fdc3bcd2bc9452a572c55fe2454d2c49f8a83d  make_inputs.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
-          6f9b94b609764d8a56874ff9ac4d3fe74e0a6a9d676c06f34da9befe1b5f987c  pair_gate.py
+          e5e95aa87b6e0449aae3084c0db682ab011cdf27462abf91ec243c922acf8e77  pair_gate.py
           9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
           650186f865a72382190557bc65984628ea8843f09e639a4d1cfc78707f191428  run_v1427.m
           4c9acf1fd5487a82224114a2f355395ff17f42e5324965ed59e734bf847768d8  run_v1427_clean.m
