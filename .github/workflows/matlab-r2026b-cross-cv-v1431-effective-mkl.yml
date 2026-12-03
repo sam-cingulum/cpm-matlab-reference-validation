@@ -42,7 +42,7 @@ jobs:
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
           06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
-          5f9ce41685759549eb0bd737a826de8c715cb1499648825cfb08977b35aaa78d  cross_cv_capture.m
+          babfbab81a940c89a17ce9a8bd7da09afe44861ad9bcfea98bd1366a96f62db9  cross_cv_capture.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
           77f73d80af8ec85cbccc18614170f4cfaace2ccab2ca3652063a95d76fcac539  input.sha256
