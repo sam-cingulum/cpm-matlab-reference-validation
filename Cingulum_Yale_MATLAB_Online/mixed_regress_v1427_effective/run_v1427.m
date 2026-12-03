@@ -20,7 +20,7 @@ root=fileparts(mfilename('fullpath'));
 entry=capture_entry(root);
 out=fullfile(root,'out'); if ~exist(out,'dir'); mkdir(out); end
 input=fullfile(root,'input');
-cases=readtable(fullfile(input,'cases.csv'),'TextType','string');
+cases=readtable(fullfile(input,'cases.csv'),'TextType','string','VariableNamingRule','preserve');
 assert(height(cases)==4794 && isequal(cases{:,'case'},(1:4794)'));
 % Warm-up first, before the probe MEX is compiled or called: MATLAB maps mkl.so lazily, and the wrapper
 % libraries (libmwblas, libmwlapack) fill their dispatch vectors at the first call of each entry point. The same
