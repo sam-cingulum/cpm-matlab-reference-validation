@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -51,6 +52,29 @@ class Export(unittest.TestCase):
             self.assertEqual(data[start:start+8][::-1].hex(), '7ff8000000000000')
             offset = start + 8 * (len(raw['edges'][0]) + 1)
             self.assertEqual(data[offset:offset+8][::-1].hex(), '7ff0000000000000')
+
+
+class CaptureScope(unittest.TestCase):
+    def test_capture_only_change(self):
+        source = (Path(__file__).resolve().parent / 'capture_direct_cv.m').read_text()
+        repairs = [
+            ("    console = evalc('[prediction, outcome] = invoke_cv(x,y,threshold,c.k);');",
+             "    prediction = []; outcome = struct();\n    console = evalc('[prediction, outcome] = invoke_cv(x,y,threshold,c.k);');"),
+            ("    console = evalc('[trace,fold_prediction,fold_outcome,mask] = invoke_fold(x,y,threshold,train,held);');",
+             "    fold_trace = struct(); fold_prediction = []; fold_outcome = struct(); mask = [];\n    console = evalc('[fold_trace,fold_prediction,fold_outcome,mask] = invoke_fold(x,y,threshold,train,held);');"),
+            ("'warning_message',message,'trace',trace);",
+             "'warning_message',message,'trace',fold_trace);"),
+            ("    screening_console = evalc('screening = diagnose_screening(x,y,threshold,train);');",
+             "    screening = struct();\n    screening_console = evalc('screening = diagnose_screening(x,y,threshold,train);');"),
+            ("        diagnostic_console = evalc('diagnostic = diagnose_fold(x,y,train,held,mask);');",
+             "        diagnostic = struct();\n        diagnostic_console = evalc('diagnostic = diagnose_fold(x,y,train,held,mask);');"),
+        ]
+        self.assertEqual(source.count('evalc('), 4)
+        for old, new in repairs:
+            self.assertEqual(source.count(new), 1)
+            source = source.replace(new, old)
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
+                         'db5cd1c773885a5d91d6d25e4a6b61d19a2ad7ddc585761fbef2b40e000e8d2d')
 
 
 if __name__ == '__main__':
