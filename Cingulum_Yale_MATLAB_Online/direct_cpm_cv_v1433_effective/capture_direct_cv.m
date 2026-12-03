@@ -13,6 +13,7 @@ for i = 1:numel(metadata.cases)
     perm = randperm(c.n);
     rng(c.seed,'twister');
     lastwarn('','');
+    prediction = []; outcome = struct();
     console = evalc('[prediction, outcome] = invoke_cv(x,y,threshold,c.k);');
     [warning_message,warning_id] = lastwarn;
     next = rand(1,4);
@@ -60,11 +61,13 @@ for f = 1:k
     held = perm((f-1)*size_test+1:f*size_test);
     train = setdiff(perm,held);
     lastwarn('','');
-    console = evalc('[trace,fold_prediction,fold_outcome,mask] = invoke_fold(x,y,threshold,train,held);');
+    fold_trace = struct(); fold_prediction = []; fold_outcome = struct(); mask = [];
+    console = evalc('[fold_trace,fold_prediction,fold_outcome,mask] = invoke_fold(x,y,threshold,train,held);');
     [message,id] = lastwarn;
     folds{f} = struct('fold',f,'train_zero_based',train-1,'held_zero_based',held-1, ...
-        'outcome',fold_outcome,'console',console,'warning_id',id,'warning_message',message,'trace',trace);
+        'outcome',fold_outcome,'console',console,'warning_id',id,'warning_message',message,'trace',fold_trace);
     lastwarn('','');
+    screening = struct();
     screening_console = evalc('screening = diagnose_screening(x,y,threshold,train);');
     [screening_message,screening_id] = lastwarn;
     folds{f}.screening = screening;
@@ -74,6 +77,7 @@ for f = 1:k
     if strcmp(fold_outcome.status,'returned')
         reconstructed(held) = fold_prediction;
         lastwarn('','');
+        diagnostic = struct();
         diagnostic_console = evalc('diagnostic = diagnose_fold(x,y,train,held,mask);');
         [diagnostic_message,diagnostic_id] = lastwarn;
         folds{f}.diagnostic = diagnostic;
