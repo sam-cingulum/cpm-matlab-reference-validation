@@ -115,7 +115,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("${{ matrix.replica }}", text)
 
     def test_the_old_step_b_workflow_and_registered_suites_are_untouched(self):
-        # this change adds files only: neither step (b)'s workflow nor the registered V1427/V1428 workflows change.
+        # Allow only the reviewed effective V1427 header repair on this branch.
+        # The original registered suites, step (b), and V1428 remain protected.
+        repair = {
+            ".github/workflows/matlab-r2026b-mixed-regress-v1427-effective-mkl.yml",
+            "Cingulum_Yale_MATLAB_Online/effective_gate_b_tools/expected_text.py",
+            "Cingulum_Yale_MATLAB_Online/effective_gate_b_tools/test_workflows.py",
+            "Cingulum_Yale_MATLAB_Online/mixed_regress_v1427_effective/run_v1427.m",
+            "Cingulum_Yale_MATLAB_Online/mixed_regress_v1427_effective/run_v1427_clean.m",
+        }
         base = subprocess.run(["git", "-C", str(REPO), "merge-base", "HEAD", "origin/main"], capture_output=True, text=True)
         if base.returncode != 0:
             self.skipTest("no origin/main")
@@ -123,7 +131,7 @@ class WorkflowTests(unittest.TestCase):
                                  capture_output=True, text=True).stdout.splitlines()
         for line in changed:
             status, path = line.split("\t", 1)
-            self.assertEqual(status, "A", line)
+            self.assertIn(status, {"A", "M"} if path in repair else {"A"}, line)
             self.assertFalse(path.startswith("Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/"), line)
 
 
@@ -173,6 +181,9 @@ class ExpectedTextTests(unittest.TestCase):
                 for old, new in expected.RUNNER_EDITS:
                     self.assertEqual(text.count(old), 1, old)
                     text = text.replace(old, new.replace("<v>", version))
+                if version == "v1427":
+                    self.assertEqual(text.count("readtable(fullfile(input,'cases.csv'),'TextType','string')"), 1)
+                    text = text.replace("readtable(fullfile(input,'cases.csv'),'TextType','string')", "readtable(fullfile(input,'cases.csv'),'TextType','string','VariableNamingRule','preserve')")
                 self.assertEqual((ONLINE / path).read_text(), text)
 
     def test_each_clean_file_is_the_registered_one_with_the_expected_edits(self):
@@ -187,6 +198,9 @@ class ExpectedTextTests(unittest.TestCase):
                         old, new = old.replace("<v>", version), new.replace("<v>", version)
                         self.assertEqual(text.count(old), 1, old)
                         text = text.replace(old, new)
+                    if version == "v1427" and target.name == "run_v1427_clean.m":
+                        self.assertEqual(text.count("readtable(fullfile(input,'cases.csv'),'TextType','string')"), 1)
+                        text = text.replace("readtable(fullfile(input,'cases.csv'),'TextType','string')", "readtable(fullfile(input,'cases.csv'),'TextType','string','VariableNamingRule','preserve')")
                     self.assertEqual(target.read_text(), text)
 
     def test_the_case_loop_is_the_registered_one_in_both_runs(self):

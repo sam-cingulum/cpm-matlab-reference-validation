@@ -20,7 +20,7 @@ root=fileparts(mfilename('fullpath'));
 entry=clean_entry(root);
 out=fullfile(root,'out_clean'); if ~exist(out,'dir'); mkdir(out); end
 input=fullfile(root,'input');
-cases=readtable(fullfile(input,'cases.csv'),'TextType','string');
+cases=readtable(fullfile(input,'cases.csv'),'TextType','string','VariableNamingRule','preserve');
 assert(height(cases)==4794 && isequal(cases{:,'case'},(1:4794)'));
 for rep=1:2
     assert(maxNumCompThreads==1);
