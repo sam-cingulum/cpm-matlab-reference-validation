@@ -9,9 +9,12 @@ initial_threads=maxNumCompThreads;
 initial_mkl=getenv('MKL_NUM_THREADS'); initial_omp=getenv('OMP_NUM_THREADS');
 initial_cbwr=getenv('MKL_CBWR');
 assert(initial_threads==1 && strcmp(initial_omp,'1') && strcmp(initial_cbwr,'COMPATIBLE'));
+bad={};
 for fn={'corr','partialcorr','regress','robustfit','lasso','crossvalind','cvpartition','pca','polyfit','squareform','nanmean','qr','mldivide','randperm','rng'}
-    assert(startsWith(which(fn{1}),matlabroot)||contains(which(fn{1}),'built-in'),'%s is shadowed',fn{1});
+    w=which(fn{1}); fprintf('which %s: %s\n',fn{1},w);
+    if ~(startsWith(w,matlabroot)||contains(w,'built-in')); bad{end+1}=sprintf('%s (which: "%s")',fn{1},w); end %#ok<AGROW>
 end
+assert(isempty(bad),'missing or shadowed: %s',strjoin(bad,', '));
 
 % Keep warning identifiers/messages and console; suppress caller-specific backtraces in both processes.
 warning('off','backtrace');

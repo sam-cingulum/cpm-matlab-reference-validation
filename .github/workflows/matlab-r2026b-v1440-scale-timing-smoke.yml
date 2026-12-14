@@ -54,11 +54,11 @@ jobs:
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
           e3f9775e87eacafd79f25848599e72f783ba9dd79e9cdcd8cd30807e528ea765  pair_gate.py
           9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
-          770fd2a3e39abd4267427c17a2c0b54cfc397ddf74e58cac9ce3ae255c74339d  run_v1440.m
-          a79a2cc570258634e8b3ba04a8e98f229864aae9e56ef80e8e2c6c85c3558d0d  run_v1440_clean.m
+          1fd8717c7e92a0262d5e4b3e730c832d1cb2f15a19c201327a095d9745f077ef  run_v1440.m
+          a0055bad92e305070537747b987fc02b3af13683705036cfa63fe7dd87dcb865  run_v1440_clean.m
           0bf3370775f674f821c4d2491e7e392b6b34aa81c4c9c86de65d91d9b1c49070  sampler.sh
           4c162ffa94a7facfc58d4541498740b99fd2e8796b81bff3c286102a3016a186  scale_inputs.py
-          cdd7606bb52ce20bfba115855b22593aa77d29e0fdd7389f2d978ce49c62f3f4  test_v1440.py
+          f2b8450bc480fc842302621d36d997fc5e305e8a485c444fe0eef2928e9d045c  test_v1440.py
           621e30d81c87a0a05227bf253decd74179b04c455a06e01a3e3839fd268653fc  time_cases.m
           a9abbe749622809089a87d7dc8886a43b0579e363388a4769a317712e628a9fb  upstream.sha256
           0872a7bd719dd32e1c8eba61996ff988ab74fbdbb5ad1cc62aa71d1406e309e5  v1440_summary.py
@@ -140,7 +140,8 @@ jobs:
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         with:
           release: R2026bU1
-          products: Statistics_and_Machine_Learning_Toolbox
+          # crossvalind (ridge CV folds) ships in the Bioinformatics Toolbox, as in V48 and the find_lambda workflows.
+          products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
       - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         shell: bash

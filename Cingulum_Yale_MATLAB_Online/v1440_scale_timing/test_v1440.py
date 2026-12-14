@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import struct
 import sys
 import tempfile
@@ -142,6 +143,16 @@ class Gate(unittest.TestCase):
         ids = pg.v1440_case_ids(HERE, 4)
         self.assertEqual(len(ids), 4)
         self.assertTrue(all(i.startswith("g4-") for i in ids))
+
+
+class Workflow(unittest.TestCase):
+    def test_products_cover_preflight(self):
+        wf = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/matlab-r2026b-v1440-scale-timing-smoke.yml"
+        products = re.findall(r"^ +products: (.+)$", wf.read_text(), re.M)
+        self.assertEqual(len(products), 1)
+        self.assertEqual(set(products[0].split()), {"Statistics_and_Machine_Learning_Toolbox", "Bioinformatics_Toolbox"})
+        for f in ("run_v1440.m", "run_v1440_clean.m"):
+            self.assertIn("'crossvalind'", (pathlib.Path(__file__).parent / f).read_text())
 
 
 class Summary(unittest.TestCase):
