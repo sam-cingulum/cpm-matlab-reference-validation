@@ -1,0 +1,169 @@
+name: "MATLAB R2026b V1446 sum89k thread lane, record only (never scored, never in LEDGER, never sets the stamp)"
+# Lead ruling m1a276d61f94caea: V1444's one-thread battery stays the only certifying run; this lane records how far
+# MATLAB's multi-thread sum words reach. Fresh MATLAB sessions at the default thread count and at 1, 2 and 4
+# threads (plus a second 4-thread and a second default session), on V1444's holdout inputs. Outside Gate B: it
+# has no probes and no pair gate, and nothing here is scored. Dispatch only after the V1444 freeze is pushed.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  CPM_V1444_MODE: holdout
+jobs:
+  thread-lane:
+    strategy:
+      fail-fast: false
+      # A hosted runner's CPU cannot be chosen: a job on an unapproved CPU refuses before MATLAB. Lead ruling
+      # m1a276d61f94caea item 5: 32 draws per OS (at least two approved draws per stratum for across-draw repeats).
+      max-parallel: 12
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+    runs-on: ${{ matrix.os }}
+    env:
+      CPM_MATRIX_OS: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin every lane file
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
+          (cd "$d" && sha256sum -c --strict - <<'PINS'
+          a102df4ffe241178d9645be008413e3b95956505f78bdbe739d17b5946378db0  README.md
+          1f14b449a6a40e4e3156ca505e59af5cdfc63ff90e9e8f17ad4d6a669f300751  capture_v1446.m
+          72a66f4594d5ffc770e54b2c1b626f88d5f8aab0a6411e515ab542bd13da6be7  inputs.sha256
+          93c5bb6452e23cdc1d45809e50eedb4e466d183ed3bf7c8687c195b434daaa3e  make_v1444p.py
+          76ba0f823a9c05f97b0e527f30bd5202470184ff5935866b5305971f4f638abd  run_v1446.m
+          PINS
+          )
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 5
+          cmp "$d/make_v1444p.py" Cingulum_Yale_MATLAB_Online/v1444_sum89k/make_v1444p.py
+          cmp "$d/inputs.sha256" Cingulum_Yale_MATLAB_Online/v1444_sum89k/inputs.sha256
+      - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
+          mkdir -p "$d/out"
+          { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "CBWR label=$MKL_CBWR"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum README.md capture_v1446.m inputs.sha256 make_v1444p.py run_v1446.m) >> "$d/out/original_cpu.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if ! printf '%s' "$model" | grep -Eqx 'AMD EPYC (7763 64-Core|9V45 96-Core) Processor'; then
+            echo "V1446 rejected unapproved CPU $model" >&2
+            exit 86
+          fi
+      - name: Regenerate and verify V1444's holdout inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          mkdir -p "$d/input"
+          python3 -I -B "$d/make_v1444p.py" holdout "$d/input"
+          (cd "$d/input" && sha256sum -c --strict ../inputs.sha256)
+          test "$(find "$d/input" -mindepth 1 | wc -l)" -eq 7
+          (cd "$d/input" && sha256sum p_fz.bin p_an.bin p_hm.bin p_cx.bin p_nz.bin p_az.bin cases.json) > "$d/out/input_sha256.txt"
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        with:
+          release: R2026bU1
+          products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
+      - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          # The one MKL build the rulings cover (inventory run 46253901459; probed in process by run 46316546091).
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          # MATLAB's own LAPACK and BLAS wrappers as shipped in R2026b Update 1 (inventory run 49362691526). Update 2
+          # keeps the mathspec and MKL files above but changes these two, so they are pinned before MATLAB starts.
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          # Lead ruling m1a276d61f94caea item 3: no MKL/OMP thread variable is set, so each session's default is
+          # MATLAB's own; MKL_CBWR stays COMPATIBLE.
+          test -z "${MKL_NUM_THREADS+x}"
+          test -z "${OMP_NUM_THREADS+x}"
+          test "${MKL_CBWR-}" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          {
+            sha256sum "$file" "$mkl" "$real_matlab"
+            printf 'Setup action bundle SHA=353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90\nRun action bundle SHA=6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491\nRun action helper SHA=9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd\n'
+            printf 'Workflow pre-action MKL_NUM_THREADS=%s\n' "${MKL_NUM_THREADS-}"
+            printf 'Workflow pre-action OMP_NUM_THREADS=%s\n' "${OMP_NUM_THREADS-}"
+            printf 'Workflow pre-action MKL_CBWR=%s\n' "${MKL_CBWR-}"
+          } >> "$d/out/original_cpu.txt"
+      - name: Session S0, MATLAB's default thread count; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S0')
+      - name: Session S1, maxNumCompThreads(1), read back; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S1')
+      - name: Session S2, maxNumCompThreads(2), read back; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S2')
+      - name: Session S4, maxNumCompThreads(4), read back; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S4')
+      - name: Session S4b, a second, separate maxNumCompThreads(4) session; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S4b')
+      - name: Session S0b, a second default session; three repetitions, no -singleCompThread
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads'); run_v1446('S0b')
+      - name: Manifest
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
+          find out -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out/
+      - name: Preserve the record and any rejected-CPU diagnostic
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1446-sum89k-threads-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads/out
+          if-no-files-found: warn
+          retention-days: 90
