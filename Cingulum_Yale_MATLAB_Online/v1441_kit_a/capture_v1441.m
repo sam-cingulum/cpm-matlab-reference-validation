@@ -23,6 +23,16 @@ assert(strcmp(spec.schema,'cpm-scale-v1441-cases-v1'));
 cases=spec.cases; if isstruct(cases); cases=num2cell(cases); end
 cases=cases(cellfun(@(c) strcmp(c.shard,shard),cases));
 assert(~isempty(cases));
+% The class branch always builds cpm(g,opts) and the cross branch passes c.model, so each OOP case must name the
+% model its branch runs (class and cross: cpm; cross_rcpm: rcpm). Checked for the whole shard before any case runs.
+oop={'class','cpm';'cross','cpm';'cross_rcpm','rcpm'};
+for i=1:numel(cases)
+    k=find(strcmp(cases{i}.route,oop(:,1)));
+    if ~isempty(k)
+        assert(isfield(cases{i},'model') && strcmp(cases{i}.model,oop{k,2}), 'V1441:caseModel', ...
+            'kit case %d (%s) must name model %s',cases{i}.case,cases{i}.route,oop{k,2});
+    end
+end
 input=fullfile(root,'input');
 yale=fullfile(root,'upstream','yale','matlab');
 ohbm=fullfile(root,'upstream','ohbm');
