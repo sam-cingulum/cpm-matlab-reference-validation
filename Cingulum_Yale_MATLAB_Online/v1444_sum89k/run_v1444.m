@@ -29,7 +29,7 @@ out=fullfile(root,'out'); if ~exist(out,'dir'); mkdir(out); end
 input=fullfile(root,'input');
 mode=getenv('CPM_V1444_MODE');
 assert(any(strcmp(mode,{'holdout','smoke'})));
-expected=417; if strcmp(mode,'smoke'); expected=18; end
+expected=417; if strcmp(mode,'smoke'); expected=35; end
 % Warm-up first, before the probe MEX is compiled or called: MATLAB maps mkl.so lazily, and the wrapper
 % libraries (libmwblas, libmwlapack) fill their dispatch vectors at the first call of each entry point. The same
 % workload is run again after the last probe; verify_effective.py requires the two files to be equal bytes.

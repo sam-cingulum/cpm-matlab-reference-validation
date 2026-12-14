@@ -36,7 +36,7 @@ Every case takes a slice of one master by indexing (`first:first+count-1`), opti
 assignment at the runs listed in `cases.json`, uses it as a column, a row (`x.'`), `reshape(x,rows,cols)` or
 `reshape(x,rows,cols).'`, and makes one call.
 
-## Cases (one global numbering, holdout 417 / smoke 18)
+## Cases (one global numbering, holdout 417 / smoke 35)
 
 Lengths: 88,999, 89,000, 89,001, 93,095, 93,096 and 89,253 as prefixes (each rule boundary isolated), and
 100,000, 143,262, 143,641, 179,700, 1,000,000 and 4,194,305 as suffixes.
@@ -44,14 +44,14 @@ Lengths: 88,999, 89,000, 89,001, 93,095, 93,096 and 89,253 as prefixes (each rul
 | Family | MATLAB | Class | Holdout cases (words) | Smoke |
 |---|---|---|---|---|
 | `vsum` | `sum(x)`, row and column | scored | 144 (144) | 12 |
-| `vmean` | `mean(x)`, row and column; fz, an, cx, az | scored | 96 (96) | 0 |
+| `vmean` | `mean(x)`, row and column; fz, an, cx, az | scored | 96 (96) | 8 |
 | `msum1` | `sum(reshape(x,R,C),1)`, R ≥ 88,999 rows | scored | 36 (420) | 1 |
 | `msum2` | `sum(reshape(x,R,C).',2)`, rows of ≥ 88,999 terms | scored | 36 (420) | 1 |
-| `msum2s` | `sum(reshape(x,C,R),2)`, strided rows | scored | 6 (27) | 0 |
-| `osum` | `sum(x,'omitnan')` | **record only** | 66 (66) | 2 |
-| `omean` | `mean(x,'omitnan')` | **record only** | 24 (24) | 1 |
-| `omean1` | `mean(reshape(x,R,C),1,'omitnan')` | **record only** | 4 (62) | 0 |
-| `nanmean` | `nanmean(x)`, vector and matrix | **record only** | 5 (34) | 1 |
+| `msum2s` | `sum(reshape(x,C,R),2)`, strided rows | scored | 6 (27) | 2 |
+| `osum` | `sum(x,'omitnan')` | **record only** | 66 (66) | 5 |
+| `omean` | `mean(x,'omitnan')` | **record only** | 24 (24) | 2 |
+| `omean1` | `mean(reshape(x,R,C),1,'omitnan')` | **record only** | 4 (62) | 2 |
+| `nanmean` | `nanmean(x)`, vector and matrix | **record only** | 5 (34) | 2 |
 
 Scored: 318 cases, 1,107 words. **Record only** (lead ruling m1a276d61f94caea item 2): 99 cases, 186 words,
 NaN-free and NaN-planted. The planted patterns are `heavy` (singles at 1, 2, 44, 4,096, 4,097, 88,999, 89,000 and
@@ -59,6 +59,10 @@ the end; one whole 4,096-block, elements 8,193–12,288; a 200-element run acros
 `light` (1, 4,097 and the end) and `all`. Record-only results are written under the field name `record_only`
 (scored ones under `words`); `pair_gate.py` checks every case's field name against its class in `cases.json` and
 requires clean == probed for both classes alike. **The scorer ignores `record_only`; those words are unscored.**
+
+The smoke (24 scored cases, 28 words; 11 record-only, 14 words) exercises every (op, orient, NaN pattern,
+class) combination the holdout uses, so the smoke run reaches every MATLAB branch the holdout will; the private
+`test_make_v1444p.py` refuses a generator whose smoke misses one.
 
 ## Files
 
@@ -69,7 +73,7 @@ requires clean == probed for both classes alike. **The scorer ignores `record_on
 - Gate files, byte-identical to `direct_cpm_cv_v1433_effective`: `capture_entry.m`, `check_effective_mkl.m`,
   `clean_entry.m`, `effective_warmup.m`, `hash_loaded.py`, `mkl_probe.c`, `run_receipt.m`, `verify_effective.py`,
   `wrapper_static.sh`, `wrapper_target.c`, `wrapper_target.py`. `pair_gate.py` is Kit C's plus a `v1444` suite
-  (417/18 cases from `CPM_V1444_MODE`, one fields row per case, the field-class check).
+  (417/35 cases from `CPM_V1444_MODE`, one fields row per case, the field-class check).
 - No Yale source, so no `upstream.sha256`: 19 pinned files.
 - Workflows: `matlab-r2026b-v1444-sum89k-smoke.yml` (8 draws per OS, smoke seeds) and
   `matlab-r2026b-v1444-sum89k-effective-mkl.yml` (40 per OS, holdout). Smoke first.

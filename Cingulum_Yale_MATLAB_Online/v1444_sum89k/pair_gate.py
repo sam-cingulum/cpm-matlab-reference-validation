@@ -56,7 +56,7 @@ SUITES = {
               # A Kit C case returns several fields (robustfit: b and 17 stats fields), each its own fields row.
               "fields_per_case": "many"},
     # V1444 sum89k: sum/mean/nanmean of 89,000 or more terms, V1427 layout, one fields row per returned case.
-    # Holdout 417 cases, smoke 18 (set from CPM_V1444_MODE). Each case's field name carries its class from
+    # Holdout 417 cases, smoke 35 (set from CPM_V1444_MODE). Each case's field name carries its class from
     # input/cases.json: `words` (scored) or `record_only` (lead ruling m1a276d61f94caea: omitnan/nanmean, never
     # scored). The gate checks both classes alike, clean == probed included.
     "v1444": {"cases": 417, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
@@ -117,7 +117,7 @@ def this_suite(suite):
     if found[0] == "v1444":
         mode = os.environ.get("CPM_V1444_MODE")
         require(mode in ("holdout", "smoke"), "missing V1444 mode")
-        config["cases"] = 18 if mode == "smoke" else 417
+        config["cases"] = 35 if mode == "smoke" else 417
     return found[0], config
 
 

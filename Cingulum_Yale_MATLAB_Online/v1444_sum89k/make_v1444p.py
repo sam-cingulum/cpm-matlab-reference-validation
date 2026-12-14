@@ -233,12 +233,27 @@ def cases(mode):
             for dist in ("fz", "az"):
                 for orient in ("row", "col"):
                     vector("vsum", "sum", dist, orient, length)
+        # Smoke covers every (op, orient, nan_pattern, class) the holdout uses (lead m1a276f6ff121458 change 1;
+        # the private test_make_v1444p.py refuses a gap). The holdout branch above is untouched.
+        for length in (89000, 143641):
+            for dist in ("fz", "az"):
+                for orient in ("row", "col"):
+                    vector("vmean", "mean", dist, orient, length)
         matrix("msum1", "sum1", "fz", "mat", 89000, 2, 2)
         matrix("msum2", "sum2", "fz", "mat_t", 89000, 2, 2)
+        for dist in ("fz", "az"):
+            matrix("msum2s", "sum2", dist, "mat", 2, 89000, 2)
         ro = "record_only"
+        vector("osum", "sum_omitnan", "fz", "col", 89000, "none", ro)
+        vector("osum", "sum_omitnan", "fz", "row", 89000, "none", ro)
         vector("osum", "sum_omitnan", "fz", "col", 89000, "heavy", ro)
         vector("osum", "sum_omitnan", "fz", "col", 89001, "light", ro)
+        vector("osum", "sum_omitnan", "fz", "col", 89000, "all", ro)
+        vector("omean", "mean_omitnan", "fz", "col", 89000, "none", ro)
         vector("omean", "mean_omitnan", "fz", "col", 143641, "heavy", ro)
+        for pattern in ("none", "heavy"):
+            matrix("omean1", "mean1_omitnan", "fz", "mat", 89000, 2, 2, pattern, ro)
+        vector("nanmean", "nanmean", "fz", "col", 89000, "heavy", ro)
         matrix("nanmean", "nanmean", "fz", "mat", 89000, 2, 2, "heavy", ro)
     for c in out:
         if c["first"] < 1 or c["first"] + c["count"] - 1 > m:

@@ -37,7 +37,7 @@ jobs:
           a102df4ffe241178d9645be008413e3b95956505f78bdbe739d17b5946378db0  README.md
           1f14b449a6a40e4e3156ca505e59af5cdfc63ff90e9e8f17ad4d6a669f300751  capture_v1446.m
           72a66f4594d5ffc770e54b2c1b626f88d5f8aab0a6411e515ab542bd13da6be7  inputs.sha256
-          93c5bb6452e23cdc1d45809e50eedb4e466d183ed3bf7c8687c195b434daaa3e  make_v1444p.py
+          cf07412d5edf8728e42dac501ed4d3503ff190feb5fe41fe3eb09e95281dfc16  make_v1444p.py
           76ba0f823a9c05f97b0e527f30bd5202470184ff5935866b5305971f4f638abd  run_v1446.m
           PINS
           )

@@ -39,7 +39,7 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/v1444_sum89k
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          4fa63e0c51fee3352028a579a5146bf55655127f0cd965810e6604f2f65b79c8  README.md
+          da6a6ea85313a6dda66e420f81e4ca52dbb33aa31851d436691ce1e487a2ee5e  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           9ed639537a63c284faf9c70913abbd993af9ca4802561b94e62341bf6ad4b835  capture_v1444.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
@@ -47,13 +47,13 @@ jobs:
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
           72a66f4594d5ffc770e54b2c1b626f88d5f8aab0a6411e515ab542bd13da6be7  inputs.sha256
-          93c5bb6452e23cdc1d45809e50eedb4e466d183ed3bf7c8687c195b434daaa3e  make_v1444p.py
+          cf07412d5edf8728e42dac501ed4d3503ff190feb5fe41fe3eb09e95281dfc16  make_v1444p.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
-          7f4c376ba2d44aba411c9963fc404438360cf40d1d46c8566c1383ab4d7b46be  pair_gate.py
+          40cdfe539a77928111f7f02ec611cf45cde1a2da58d036237ce45aa57c137370  pair_gate.py
           9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
-          1713d312bb02c8ef4e7685243fd82be67ab9b0ac7d1cdf203fbe5951423d59b3  run_v1444.m
+          a020464dee2f160486c1a13eae1b40493c97b392a95af6e84440daa3cb2bb1ed  run_v1444.m
           61937319f0ab35677774e2d3926a0ad30334b064a527ef0b8b15cd8e0d460d05  run_v1444_clean.m
-          4de6b32de015bc32bb9f6cf4b0cd890930250895a58302d9ded5b581de73d78a  smoke.sha256
+          5d83c48c095ddd8ab14312a3e8ceef0b9600201844eb39935039ec876a249057  smoke.sha256
           fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
           9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
