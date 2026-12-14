@@ -109,7 +109,7 @@ jobs:
           printf 'Yale source revision=b903f83b476b745417b1f062f6777f5ffe118f1a\n' >> "$d/out/original_cpu.txt"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
         with:
-          release: R2026b
+          release: R2026bU1
           products: Statistics_and_Machine_Learning_Toolbox
       - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
         shell: bash

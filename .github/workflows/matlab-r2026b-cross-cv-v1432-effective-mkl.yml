@@ -86,7 +86,7 @@ jobs:
           (cd "$d/input" && sha256sum input.json) > "$d/out/input_sha256.txt"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
         with:
-          release: R2026b
+          release: R2026bU1
           products: Statistics_and_Machine_Learning_Toolbox
       - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
         shell: bash
