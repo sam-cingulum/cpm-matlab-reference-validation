@@ -52,7 +52,9 @@ SUITES = {
     # Kit C (V1443): one global case numbering over its six families (rf, xb, regress, corr, lasso, hotelling),
     # in V1427's words/fields/status layout. Holdout 186 cases, smoke 69 (set from CPM_V1443_MODE).
     "v1443": {"cases": 186, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
-              "status": "case\tstatus\terror_id_hex\terror_text_hex\twarning_id_hex\twarning_text_hex\tconsole_hex"},
+              "status": "case\tstatus\terror_id_hex\terror_text_hex\twarning_id_hex\twarning_text_hex\tconsole_hex",
+              # A Kit C case returns several fields (robustfit: b and 17 stats fields), each its own fields row.
+              "fields_per_case": "many"},
     "v1427": {"cases": 4794, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
               "status": "case\tstatus\terror_id_hex\terror_text_hex\twarning_id_hex\twarning_text_hex\tconsole_hex"},
     "v1428": {"cases": 4096, "results": ("words_{}.bin", "status_{}.tsv"),
@@ -456,7 +458,11 @@ def check_results(folder, config, label):
         if "fields_{}.csv" in config["results"]:
             lines = lf_lines(folder / f"fields_{rep}.csv")
             fields = [line.split(",") for line in lines[1:]]
-            require(lines[0] == FIELDS and [f[0] for f in fields] == returned
+            ids = [f[0] for f in fields]
+            if config.get("fields_per_case") == "many":
+                # one or more rows per returned case, contiguous: collapse each run of one case id
+                ids = [k for i, k in enumerate(ids) if i == 0 or ids[i - 1] != k]
+            require(lines[0] == FIELDS and ids == returned
                     and all(len(f) == 6 and all(re.fullmatch("[0-9]+", f[i]) for i in (2, 3, 5)) for f in fields),
                     f"{label} run: fields_{rep}.csv does not match the returned cases")
             size = sum(int(f[2]) * int(f[3]) * int(f[5]) for f in fields)

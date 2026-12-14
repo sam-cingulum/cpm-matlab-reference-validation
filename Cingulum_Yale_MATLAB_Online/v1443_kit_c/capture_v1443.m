@@ -75,7 +75,7 @@ end
 assert(isempty(fread(f,1,'uint8'))); fclose(f);
 
 % lasso: V1386's lasso part, unchanged: the same twister data, call, labels and next draws, in V1386's word order.
-lines=strsplit(strtrim(fileread(fullfile(input,'lasso','lasso_cases.csv'))),newline);
+lines=strsplit(strtrim(fileread(fullfile(input,'lasso_cases.csv'))),newline);
 assert(strcmp(strtrim(lines{1}),'case,seed,n,p,kind,alpha'));
 for li=2:numel(lines)
     v=strsplit(strtrim(lines{li}),','); assert(numel(v)==6);
