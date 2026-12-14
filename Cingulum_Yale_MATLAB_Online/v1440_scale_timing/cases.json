@@ -1,0 +1,354 @@
+{
+ "schema": "cpm-scale-v1440-cases-v1",
+ "label": "TIMING ONLY - synthetic, unregistered, certifies nothing",
+ "groups": {
+  "1": "cpm_main k=10",
+  "2": "cpm_main leave-one-out",
+  "3": "OHBM k-fold Pearson (3 iterations) and Spearman",
+  "4": "OHBM partial (3 covariates) and one Kendall fold",
+  "5": "ridgeCPM fixed and automatic lambda",
+  "6": "ridgeCPM_PCA, 6 measures, lambda omitted",
+  "7": "OOP rcpm, cross (cpm), Hotelling",
+  "8": "OOP cross (rcpm, lasso CV 10, lambda omitted)"
+ },
+ "cohorts": [
+  {
+   "name": "c379n1200",
+   "kit": "v1440",
+   "regions": 379,
+   "subjects": 1200,
+   "seed": 1440101,
+   "zero_parcels": 0
+  },
+  {
+   "name": "c268n1200",
+   "kit": "v1440",
+   "regions": 268,
+   "subjects": 1200,
+   "seed": 1440102,
+   "zero_parcels": 0
+  },
+  {
+   "name": "c379n2000",
+   "kit": "v1440",
+   "regions": 379,
+   "subjects": 2000,
+   "seed": 1440103,
+   "zero_parcels": 0
+  },
+  {
+   "name": "c268n2000",
+   "kit": "v1440",
+   "regions": 268,
+   "subjects": 2000,
+   "seed": 1440104,
+   "zero_parcels": 0
+  },
+  {
+   "name": "c379n1000",
+   "kit": "v1440",
+   "regions": 379,
+   "subjects": 1000,
+   "seed": 1440105,
+   "zero_parcels": 0
+  },
+  {
+   "name": "c268n1000",
+   "kit": "v1440",
+   "regions": 268,
+   "subjects": 1000,
+   "seed": 1440106,
+   "zero_parcels": 0
+  }
+ ],
+ "cases": [
+  {
+   "id": "g1-01-cpm_main-c268n1200",
+   "group": 1,
+   "cohort": "c268n1200",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=10;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g1-02-cpm_main-c379n1200",
+   "group": 1,
+   "cohort": "c379n1200",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=10;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g1-03-cpm_main-c268n2000",
+   "group": 1,
+   "cohort": "c268n2000",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=10;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g1-04-cpm_main-c379n2000",
+   "group": 1,
+   "cohort": "c379n2000",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=10;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g2-01-cpm_main-c268n1000",
+   "group": 2,
+   "cohort": "c268n1000",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=1000;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g2-02-cpm_main-c379n1000",
+   "group": 2,
+   "cohort": "c379n1000",
+   "call": "cpm_main",
+   "y": "y_sig",
+   "args": "kfolds=1000;pthresh=0.01;seed=665"
+  },
+  {
+   "id": "g3-01-ohbm_kfold-c268n1200",
+   "group": 3,
+   "cohort": "c268n1200",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=3;thresh=0.01;type=Pearson;seed=665"
+  },
+  {
+   "id": "g3-02-ohbm_kfold-c268n1200",
+   "group": 3,
+   "cohort": "c268n1200",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Spearman;seed=665"
+  },
+  {
+   "id": "g3-03-ohbm_kfold-c379n1200",
+   "group": 3,
+   "cohort": "c379n1200",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=3;thresh=0.01;type=Pearson;seed=665"
+  },
+  {
+   "id": "g3-04-ohbm_kfold-c379n1200",
+   "group": 3,
+   "cohort": "c379n1200",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Spearman;seed=665"
+  },
+  {
+   "id": "g3-05-ohbm_kfold-c268n2000",
+   "group": 3,
+   "cohort": "c268n2000",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=3;thresh=0.01;type=Pearson;seed=665"
+  },
+  {
+   "id": "g3-06-ohbm_kfold-c268n2000",
+   "group": 3,
+   "cohort": "c268n2000",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Spearman;seed=665"
+  },
+  {
+   "id": "g3-07-ohbm_kfold-c379n2000",
+   "group": 3,
+   "cohort": "c379n2000",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=3;thresh=0.01;type=Pearson;seed=665"
+  },
+  {
+   "id": "g3-08-ohbm_kfold-c379n2000",
+   "group": 3,
+   "cohort": "c379n2000",
+   "call": "ohbm_kfold",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Spearman;seed=665"
+  },
+  {
+   "id": "g4-01-ohbm_partial-c268n1200",
+   "group": 4,
+   "cohort": "c268n1200",
+   "call": "ohbm_partial",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Pearson;seed=665;covariates=age,sex,motion"
+  },
+  {
+   "id": "g4-02-kendall_fold-c268n1200",
+   "group": 4,
+   "cohort": "c268n1200",
+   "call": "kendall_fold",
+   "y": "y_sig",
+   "args": "k=10;seed=665;chunk=5000;cap_s=2100;digest_chunks=2"
+  },
+  {
+   "id": "g4-03-ohbm_partial-c379n1200",
+   "group": 4,
+   "cohort": "c379n1200",
+   "call": "ohbm_partial",
+   "y": "y_sig",
+   "args": "k=10;iter=1;thresh=0.01;type=Pearson;seed=665;covariates=age,sex,motion"
+  },
+  {
+   "id": "g4-04-kendall_fold-c379n1200",
+   "group": 4,
+   "cohort": "c379n1200",
+   "call": "kendall_fold",
+   "y": "y_sig",
+   "args": "k=10;seed=665;chunk=5000;cap_s=2100;digest_chunks=2"
+  },
+  {
+   "id": "g5-01-ridge-c268n1200",
+   "group": 5,
+   "cohort": "c268n1200",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=0.1;k=10;seed=665"
+  },
+  {
+   "id": "g5-02-ridge-c379n1200",
+   "group": 5,
+   "cohort": "c379n1200",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=0.1;k=10;seed=665"
+  },
+  {
+   "id": "g5-03-ridge-c268n2000",
+   "group": 5,
+   "cohort": "c268n2000",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=0.1;k=10;seed=665"
+  },
+  {
+   "id": "g5-04-ridge-c379n2000",
+   "group": 5,
+   "cohort": "c379n2000",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=0.1;k=10;seed=665"
+  },
+  {
+   "id": "g5-05-ridge-c268n1200",
+   "group": 5,
+   "cohort": "c268n1200",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g5-06-ridge-c379n1200",
+   "group": 5,
+   "cohort": "c379n1200",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g5-07-ridge-c268n2000",
+   "group": 5,
+   "cohort": "c268n2000",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g5-08-ridge-c379n2000",
+   "group": 5,
+   "cohort": "c379n2000",
+   "call": "ridge",
+   "y": "y_sig",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g6-01-ridge_pca-c268n1200",
+   "group": 6,
+   "cohort": "c268n1200",
+   "call": "ridge_pca",
+   "y": "pca1,pca2,pca3,pca4,pca5,pca6",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g6-02-ridge_pca-c379n1200",
+   "group": 6,
+   "cohort": "c379n1200",
+   "call": "ridge_pca",
+   "y": "pca1,pca2,pca3,pca4,pca5,pca6",
+   "args": "thresh=0.01;alpha=1e-9;lambda=auto;k=10;seed=665"
+  },
+  {
+   "id": "g7-01-oop_rcpm-c268n1200",
+   "group": 7,
+   "cohort": "c268n1200",
+   "call": "oop_rcpm",
+   "y": "y_sig",
+   "args": "k=10;thresh=0.01;seed=665"
+  },
+  {
+   "id": "g7-02-oop_cross-c268n1200",
+   "group": 7,
+   "cohort": "c268n1200",
+   "call": "oop_cross",
+   "y": "y_sig",
+   "args": "model=cpm;thresh=0.01;n1=1000"
+  },
+  {
+   "id": "g7-03-oop_rcpm-c379n1200",
+   "group": 7,
+   "cohort": "c379n1200",
+   "call": "oop_rcpm",
+   "y": "y_sig",
+   "args": "k=10;thresh=0.01;seed=665"
+  },
+  {
+   "id": "g7-04-oop_cross-c379n1200",
+   "group": 7,
+   "cohort": "c379n1200",
+   "call": "oop_cross",
+   "y": "y_sig",
+   "args": "model=cpm;thresh=0.01;n1=1000"
+  },
+  {
+   "id": "g7-05-hotelling-c268n1200",
+   "group": 7,
+   "cohort": "c268n1200",
+   "call": "hotelling",
+   "y": "pca1,pca2,pca3,pca4,pca5,pca6",
+   "args": "n1=600;alpha=0.05"
+  },
+  {
+   "id": "g8-01-oop_cross-c268n1200",
+   "group": 8,
+   "cohort": "c268n1200",
+   "call": "oop_cross",
+   "y": "y_sig",
+   "args": "model=rcpm;thresh=0.01;n1=1000"
+  },
+  {
+   "id": "g8-02-oop_cross-c379n1200",
+   "group": 8,
+   "cohort": "c379n1200",
+   "call": "oop_cross",
+   "y": "y_sig",
+   "args": "model=rcpm;thresh=0.01;n1=1000"
+  },
+  {
+   "id": "g8-03-oop_cross-c379n2000",
+   "group": 8,
+   "cohort": "c379n2000",
+   "call": "oop_cross",
+   "y": "y_sig",
+   "args": "model=rcpm;thresh=0.01;n1=1600"
+  }
+ ]
+}

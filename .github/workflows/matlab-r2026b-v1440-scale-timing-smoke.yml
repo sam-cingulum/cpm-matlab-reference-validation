@@ -1,0 +1,344 @@
+name: "MATLAB R2026b V1440 scale timing smoke: TIMING ONLY (synthetic, unregistered, certifies nothing)"
+# Measures what the workspace-scale CPM batteries (V1441-V1443) will cost: per case wall and CPU seconds and peak
+# memory at 268 and 379 regions with 1,000, 1,200 and 2,000 synthetic subjects, on both approved CPUs and both OS,
+# behind the same pins, CPU guard and clean/probed gate as V1433 (one repetition per run instead of two). No forecast,
+# no scorer, no registered seed: nothing here certifies anything. README in the suite folder.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  # The job label only: the gate judges the effective mode MKL reports in process (AUTO), not this label.
+  MKL_CBWR: COMPATIBLE
+  CPM_BACKEND_RULE: WRAPPER_TO_PROVIDER
+  # Each MATLAB run stops starting new calls after this many minutes (time_cases.m); its step times out at 145.
+  CPM_V1440_RUN_BUDGET_MIN: "125"
+jobs:
+  original-only:
+    strategy:
+      fail-fast: false
+      # A hosted runner's CPU cannot be chosen. A draw on an unapproved CPU records the refusal and ends success;
+      # the verdict job judges the run. Four draws per OS per group: timing only, the 7763 sizes the kits.
+      max-parallel: 12
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        os: [ubuntu-22.04, ubuntu-24.04]
+        replica: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    env:
+      CPM_MATRIX_OS: ${{ matrix.os }}
+      CPM_V1440_GROUP: ${{ matrix.group }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Refuse an undecided backend rule and pin every suite file
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          (cd "$d" && sha256sum -c --strict - <<'PINS'
+          9f6d5e8d8892a8959781b122f7c8499ffd51aa7656204a6b116a630781c0602c  README.md
+          184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
+          f7c9d3495e5d8af2b5b5a88520045ad89170d09768a9e403cc8a9c8a385a7d5f  cases.json
+          d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
+          06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
+          3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
+          5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
+          51b4ad6136a36c9b714aeebb6053954afc55ac42d65d1e11efbbff699747f433  inputs.sha256
+          af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
+          e3f9775e87eacafd79f25848599e72f783ba9dd79e9cdcd8cd30807e528ea765  pair_gate.py
+          9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
+          770fd2a3e39abd4267427c17a2c0b54cfc397ddf74e58cac9ce3ae255c74339d  run_v1440.m
+          a79a2cc570258634e8b3ba04a8e98f229864aae9e56ef80e8e2c6c85c3558d0d  run_v1440_clean.m
+          0bf3370775f674f821c4d2491e7e392b6b34aa81c4c9c86de65d91d9b1c49070  sampler.sh
+          4c162ffa94a7facfc58d4541498740b99fd2e8796b81bff3c286102a3016a186  scale_inputs.py
+          cdd7606bb52ce20bfba115855b22593aa77d29e0fdd7389f2d978ce49c62f3f4  test_v1440.py
+          621e30d81c87a0a05227bf253decd74179b04c455a06e01a3e3839fd268653fc  time_cases.m
+          a9abbe749622809089a87d7dc8886a43b0579e363388a4769a317712e628a9fb  upstream.sha256
+          0872a7bd719dd32e1c8eba61996ff988ab74fbdbb5ad1cc62aa71d1406e309e5  v1440_summary.py
+          fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
+          c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
+          9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
+          2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
+          PINS
+          )
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 23
+      - id: cpu
+        name: Approved CPU only (a refusal is recorded and ends the draw as success)
+        shell: bash
+        run: |
+          set -uo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          mkdir -p "$d/out" "$RUNNER_TEMP/draw"
+          { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Group=${{ matrix.group }}"; echo "Replica=${{ matrix.replica }}"; echo "CBWR label=$MKL_CBWR"; echo "Backend rule=$CPM_BACKEND_RULE"; echo "Classification=V1440 TIMING ONLY, synthetic, unregistered"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum -- *.m *.py *.c *.sh *.json *.sha256 README.md) >> "$d/out/original_cpu.txt"
+          cp "$d/out/original_cpu.txt" "$RUNNER_TEMP/draw/original_cpu.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if printf '%s' "$model" | grep -Eq '^AMD EPYC (7763|9V45)( [A-Za-z0-9-]+)*$'; then
+            printf 'APPROVED\t%s\n' "$model" > "$RUNNER_TEMP/draw/cpu_state.txt"
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          else
+            printf 'REFUSED\tgroup %s %s replica %s\tCPU rejected: %s\trun=%s attempt=%s sha=%s\n' "${{ matrix.group }}" "${{ matrix.os }}" "${{ matrix.replica }}" "$model" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee "$RUNNER_TEMP/draw/refused.txt"
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::group ${{ matrix.group }} ${{ matrix.os }} replica ${{ matrix.replica }}: $model; draw recorded and skipped"
+          fi
+      - name: Self-test the generator and the gate (fabricated and tiny inputs; pins this Python's bytes)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -I -B Cingulum_Yale_MATLAB_Online/v1440_scale_timing/test_v1440.py
+      - name: Generate the group's synthetic cohorts and check them against the pinned digests
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          mkdir "$d/input" "$d/out_timing"
+          start=$(date +%s.%N)
+          python3 -I -B "$d/scale_inputs.py" "$d/cases.json" "$CPM_V1440_GROUP" "$d/input"
+          end=$(date +%s.%N)
+          (cd "$d/input" && for f in *.f64; do grep -E "  $f\$" ../inputs.sha256; done) > "$RUNNER_TEMP/expected.sha256"
+          test -s "$RUNNER_TEMP/expected.sha256"
+          (cd "$d/input" && sha256sum -c --strict "$RUNNER_TEMP/expected.sha256")
+          (cd "$d/input" && sha256sum -- *) > "$d/out/input_sha256.txt"
+          {
+            printf 'python\t%s\n' "$(python3 --version 2>&1)"
+            printf 'generate_s\t%s\n' "$(python3 -I -c "print(round($end - $start, 3))")"
+            printf 'input_bytes\t%s\n' "$(du -sb "$d/input" | cut -f1)"
+            printf 'nproc\t%s\n' "$(nproc)"
+            free -k | sed 's/^/free\t/'
+            df -k / "$RUNNER_TEMP" | sed 's/^/df\t/'
+          } > "$d/out_timing/job.tsv"
+          cat "$d/out_timing/job.tsv"
+      - name: Fetch the exact reviewed original Yale and OHBM source, verify raw bytes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          for spec in yale:YaleMRRC/CPM:b903f83b476b745417b1f062f6777f5ffe118f1a ohbm:YaleMRRC/CPM_OHBM:708999b8bb27ae69722775c323da9f14ef6732c7; do
+            IFS=: read -r name repo commit <<< "$spec"
+            git init -q "$d/upstream/$name"
+            git -C "$d/upstream/$name" fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
+            test "$(git -C "$d/upstream/$name" rev-parse FETCH_HEAD)" = "$commit"
+            git -C "$d/upstream/$name" checkout -q --detach FETCH_HEAD
+            test -z "$(git -C "$d/upstream/$name" status --porcelain)"
+            printf '%s source revision=%s\n' "$name" "$commit" >> "$d/out/original_cpu.txt"
+          done
+          (cd "$d/upstream" && sha256sum -c --strict ../upstream.sha256)
+          test "$( (cd "$d/upstream" && find yale/matlab/func yale/matlab/misc yale/matlab/oop ohbm -name '*.m') | wc -l)" -eq 36
+          (cd "$d/upstream" && sha256sum -c ../upstream.sha256) >> "$d/out/original_cpu.txt"
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        with:
+          release: R2026bU1
+          products: Statistics_and_Machine_Learning_Toolbox
+      - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          # The one MKL build the rulings cover (inventory run 46253901459; probed in process by run 46316546091).
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          # MATLAB's own LAPACK and BLAS wrappers as shipped in R2026b Update 1 (inventory run 49362691526). Update 2
+          # keeps the mathspec and MKL files above but changes these two, so they are pinned before MATLAB starts.
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          test "${MKL_NUM_THREADS-}" = 1
+          test "${OMP_NUM_THREADS-}" = 1
+          test "${MKL_CBWR-}" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          {
+            sha256sum "$file" "$mkl" "$real_matlab"
+            printf 'Setup action bundle SHA=353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90\nRun action bundle SHA=6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491\nRun action helper SHA=9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd\n'
+            printf 'Workflow pre-action MKL_NUM_THREADS=%s\n' "${MKL_NUM_THREADS-}"
+            printf 'Workflow pre-action OMP_NUM_THREADS=%s\n' "${OMP_NUM_THREADS-}"
+            printf 'Workflow pre-action MKL_CBWR=%s\n' "${MKL_CBWR-}"
+          } >> "$d/out/original_cpu.txt"
+      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (record only)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
+      - name: Start the memory sampler (record only; stopped by its saved PID)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup bash Cingulum_Yale_MATLAB_Online/v1440_scale_timing/sampler.sh "$RUNNER_TEMP/sampler.tsv" > /dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/sampler.pid"
+      - name: Record the clean run's start, before any MATLAB run
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+      - name: Clean run, one original MATLAB repetition of the group with no warm-up, MEX compile, probe or addpath
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 145
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1440_scale_timing'); run_v1440_clean
+      - name: Seal the clean run and record the probed run's start
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Probed run, one original MATLAB repetition of the group with the warm-up and probes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 145
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1440_scale_timing'); run_v1440
+      - name: Reopen the sealed clean run for the checks and the artifact
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && hashFiles('Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && hashFiles('Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          status=0
+          python3 -I "$d/hash_loaded.py" "$d/out" || status=$?
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/wrapper_target.py" "$d/out" "$root" || status=$?
+          python3 -I "$d/verify_effective.py" "$d/out" "$CPM_BACKEND_RULE" "$root"
+          test "$status" -eq 0
+      - name: Compare the clean and probed runs and write the manifest
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          # side_effects.txt is the last thing finish writes; it runs only if every earlier step passed.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
+      - name: Stop the sampler and collect the draw record
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1440_scale_timing
+          if [ -s "$RUNNER_TEMP/sampler.pid" ]; then kill "$(cat "$RUNNER_TEMP/sampler.pid")" 2>/dev/null || true; fi
+          mkdir -p "$RUNNER_TEMP/draw"
+          cp "$RUNNER_TEMP/sampler.tsv" "$RUNNER_TEMP/draw/sampler.tsv" 2>/dev/null || true
+          cp "$d/out_timing/job.tsv" "$RUNNER_TEMP/draw/job.tsv" 2>/dev/null || true
+          cp "$d/out/side_effects.txt" "$RUNNER_TEMP/draw/side_effects.txt" 2>/dev/null || true
+          cp "$d/out/timing_1.tsv" "$RUNNER_TEMP/draw/probed_timing.tsv" 2>/dev/null || true
+          for c in "$d/out_clean" "$d/out_pair/out_clean_sealed"; do
+            cp "$c/timing_1.tsv" "$RUNNER_TEMP/draw/clean_timing.tsv" 2>/dev/null && break
+          done
+          if [ -d "$RUNNER_TEMP/clean_run_sealed" ]; then echo "The clean run is still sealed: its timing is not readable" > "$RUNNER_TEMP/draw/clean_sealed.txt"; fi
+          mkdir -p "$d/out_timing" && cp "$RUNNER_TEMP/draw/sampler.tsv" "$d/out_timing/" 2>/dev/null || true
+          ls -la "$RUNNER_TEMP/draw"
+      - name: Preserve the evidence (timing, gate records)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        id: original_artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1440-timing-only-g${{ matrix.group }}-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: |
+            Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out
+            Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out_clean
+            Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out_pair
+            Cingulum_Yale_MATLAB_Online/v1440_scale_timing/out_timing
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Draw record (the CPU refusal, or the approval with its timing and gate close)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-g${{ matrix.group }}-${{ matrix.os }}-${{ matrix.replica }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/draw
+          if-no-files-found: error
+          retention-days: 90
+  verdict:
+    needs: original-only
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs and draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p verdict/records verdict/zips
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | tojson' | python3 -I -c 'import json,sys; print(json.dumps([json.loads(l) for l in sys.stdin if l.strip()]))' > verdict/jobs.json
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("draw-")) | "\(.id) \(.name)"' > verdict/artifacts.txt
+          while read -r id name; do
+            case "$name" in *"-a$ATTEMPT") ;; *) continue ;; esac
+            [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^draw-g[1-8]-ubuntu-2[24]\.04-[1-4]-a[0-9]+$ ]] || { echo "unexpected artifact: $id $name" >&2; exit 1; }
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "verdict/zips/$name.zip"
+            mkdir -p "verdict/records/$name"
+            unzip -q -o "verdict/zips/$name.zip" -d "verdict/records/$name"
+          done < verdict/artifacts.txt
+          ls verdict/records | wc -l
+      - name: Run health verdict and timing summary (TIMING ONLY)
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -I -B Cingulum_Yale_MATLAB_Online/v1440_scale_timing/v1440_summary.py verdict/jobs.json verdict/records "$ATTEMPT" verdict/summary || rc=$?
+          cat verdict/summary/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - name: Preserve the timing summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1440-timing-only-summary-a${{ github.run_attempt }}
+          path: verdict/summary
+          if-no-files-found: warn
+          retention-days: 90
