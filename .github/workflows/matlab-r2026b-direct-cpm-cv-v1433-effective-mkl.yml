@@ -109,7 +109,7 @@ jobs:
           printf 'Yale source revision=b903f83b476b745417b1f062f6777f5ffe118f1a\n' >> "$d/out/original_cpu.txt"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
         with:
-          release: R2026b
+          release: R2026bU1
           products: Statistics_and_Machine_Learning_Toolbox
       - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
         shell: bash
@@ -123,6 +123,10 @@ jobs:
           mkl="$(dirname "$file")/mkl.so"
           test "$(stat -c %s "$mkl")" = 59532072
           echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          # MATLAB's own LAPACK and BLAS wrappers as shipped in R2026b Update 1 (inventory run 49362691526). Update 2
+          # keeps the mathspec and MKL files above but changes these two, so they are pinned before MATLAB starts.
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
           real_matlab="$(readlink -f "$(command -v matlab)")"
           test -x "$real_matlab"
           case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
