@@ -66,8 +66,17 @@ def regress_case(dom, design, n):
 def corr_case(dom, kind, n):
     zs, e = normals(dom + "/signal", n), normals(dom + "/noise", n)
     y = score(zs, e)
-    my = sum(y) / n
-    sy = math.sqrt(sum((v - my) ** 2 for v in y) / (n - 1))
+    # Plain left-to-right sums: Python 3.12+ sum() of floats is compensated (Neumaier) and 3.10's is not, so sum()
+    # gave different bytes on ubuntu-22.04 and 24.04 (V1443 smoke run 49407566059). x*x, not x**2 (no libm pow).
+    total = 0.0
+    for v in y:
+        total = total + v
+    my = total / n
+    total = 0.0
+    for v in y:
+        d = v - my
+        total = total + d * d
+    sy = math.sqrt(total / (n - 1))
     yz = [(v - my) / sy for v in y]
     cols = []
     # r targets near the two thresholds: |t| = r sqrt(n-2)/sqrt(1-r^2) at p = 0.01 and 0.05, both signs.

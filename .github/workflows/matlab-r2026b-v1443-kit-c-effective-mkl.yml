@@ -39,24 +39,24 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/v1443_kit_c
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          3c4a3d9b731a1098f011632f0001ba466c79979faa04e7276553872df40c9ed5  README.md
+          7540cca00601141973af3342c5946e57160b98f7e549733e60bd11f1fe09509c  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
-          362f35fe4e450e3fc556be60edf21c9b8539d32c2a052048d62de77813b4e5a2  capture_v1443.m
+          4d57ad1b3958b15fe0f65d0fe354015ed9b5a1dc6a0d3c0938f345f8c7ad0099  capture_v1443.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
           06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
-          483996e5721bfd807b597846952227f949d3f792f300ab322a12a19656a288bc  inputs.sha256
+          57769fd23221c4ac51d01330dd18e3889ea75c03064a1a4446f6b5f6d6d9622d  inputs.sha256
           f7317a8508699780676766ce3abf1f00831c34d2070a92efada13720e1ea3d7f  make_hotelling.py
           8f61d88e0f550d2b930d4b42c00983e3d3031fa78c0a75b57c3b9faf9127607a  make_lasso.py
-          e97927f71d43844e1119f3b511af3ec50e572a319adf6bf7f5e58ceb9225c5c2  make_regcorr.py
+          f98db2a6c920b8470beccc74cf94eeb7990611e87f6025cc1c24d3988f34d5ce  make_regcorr.py
           07d4a9f20cabe5e47f031ff2b4dd707ca923386920af8563246a3b08be78d754  make_rfxb.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
-          636cbf048542d65b768fc2c948bae22f459336776831b9d9e6ea541008416ebc  pair_gate.py
+          6457239eb156aff491bfd79f0d16dac544f4c9939e88ec9200c9e23ba0907857  pair_gate.py
           9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
           b77d6b6ea0bfa4cff12ad87cf999f39347f7725858af979e35c42d69d443b4e0  run_v1443.m
           cde19dba7dbbf71886d8ea6f5d0f9754e9a6aa5ba29f507ff3fe2cc89541674c  run_v1443_clean.m
-          a781ea570048358f53356563ef261e532d62e0daf55b5443cd3dff092168a002  smoke.sha256
+          5a44951b6e1df49350019e2a1fb42263a23ef2cce9fee5356ea8f22426fdd908  smoke.sha256
           2cecdc9c917974a7a60c9868152ffe4b855f7370285be35ab22da8a0b2363476  upstream.sha256
           fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
@@ -84,14 +84,14 @@ jobs:
           set -euo pipefail
           d=Cingulum_Yale_MATLAB_Online/v1443_kit_c
           test "$GITHUB_RUN_ATTEMPT" = 1
-          mkdir -p "$d/input/lasso"
+          mkdir -p "$d/input"
           for s in rf xb; do python3 -I -B "$d/make_rfxb.py" $s "$CPM_V1443_MODE" "$d/input/$s.bin"; done
           for s in regress corr; do python3 -I -B "$d/make_regcorr.py" $s "$CPM_V1443_MODE" "$d/input/$s.bin"; done
-          python3 -I -B "$d/make_lasso.py" "$CPM_V1443_MODE" "$d/input/lasso"
+          python3 -I -B "$d/make_lasso.py" "$CPM_V1443_MODE" "$d/input"
           python3 -I -B "$d/make_hotelling.py" "$CPM_V1443_MODE" "$d/input/hotelling.json"
           pins=inputs.sha256; test "$CPM_V1443_MODE" = holdout || pins=smoke.sha256
           (cd "$d/input" && sha256sum -c --strict "../$pins")
-          (cd "$d/input" && sha256sum rf.bin xb.bin regress.bin corr.bin lasso/cases.csv lasso/lasso_cases.csv hotelling.json) > "$d/out/input_sha256.txt"
+          (cd "$d/input" && sha256sum rf.bin xb.bin regress.bin corr.bin cases.csv lasso_cases.csv hotelling.json) > "$d/out/input_sha256.txt"
       - name: Fetch exact reviewed original Yale source, verify raw bytes
         shell: bash
         run: |
