@@ -1,0 +1,233 @@
+name: "MATLAB R2026b V1441 Kit A DISCLOSED PROBE (smoke seeds; certifies nothing)"
+# Lead rulings m1a2774156e6e755 and m1a277481fd845e8: the Kit A miss diagnosis. Each job runs one part of the probe
+# cases in one original MATLAB process: the real OHBM/class call, a driver-level replay of the OHBM fold loop, and
+# kernel isolation on the Rust export's words (committed under v1441_kit_a_probe/rust_export, SHA256SUMS pinned
+# below; it came from private probe-branch run 49438319630 at 5ffc86fc). Nothing here is scored or certified.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_CBWR: COMPATIBLE
+  CPM_V1441_MODE: smoke
+  RUST_EXPORT_SUMS_SHA256: 1669e0639fe6ddfd32e00c69e1bfa02671f8273ab4190559733c3168ff228662
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        part: [P1, P2]
+        os: [ubuntu-22.04, ubuntu-24.04]
+        # A hosted runner's CPU cannot be chosen; replicas give each part a chance at both approved CPUs (H4).
+        replica: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    env:
+      CPM_MATRIX_OS: ${{ matrix.os }}
+      CPM_V1441_PROBE_PART: ${{ matrix.part }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin the Kit A files the probe uses, the probe's own files and the Rust export
+        shell: bash
+        run: |
+          set -euo pipefail
+          k=Cingulum_Yale_MATLAB_Online/v1441_kit_a
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe
+          (cd "$k" && sha256sum -c --strict - <<'PINS'
+          08ba97cc153b8120f913f8bf5f8a425245b44ade11c5d2f18a72960314a0115f  cases.json
+          d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
+          3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
+          65b83d03e7e6130ebf98ea8cedaac0a52f4e86a09d317058e9671de504f7e152  kit_a_inputs.py
+          3800ab7b9037f7484d78d99341a8f6b58a9156e6aff0d97578c97d3487ac018b  manifests.sha256
+          af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
+          a9abbe749622809089a87d7dc8886a43b0579e363388a4769a317712e628a9fb  upstream.sha256
+          PINS
+          )
+          (cd "$d" && sha256sum -c --strict - <<'PINS'
+          2b07544d6e6dd373e31f5b8957dcbc23dd27c599310ba38197419daa7df28393  README.md
+          2ecfe16cb85df7aa4c3ad182257df0b41f6d05e2559f000b104dcbf4224fb536  probe_v1441.m
+          c7483adde0de52096cb40f32262441b6ffcbe1aeaae083c400f2cb29f6a1fa13  run_probe.m
+          1669e0639fe6ddfd32e00c69e1bfa02671f8273ab4190559733c3168ff228662  rust_export/SHA256SUMS
+          719490f73eca926edbcad9e03b08f9871c7f4309fbbd0d4bad57388e32d3976b  rust_export/case_010/folds.tsv
+          7ce187c8ff00c1be09883682885a6ea677c5d4cbe6d16397fc2dd8fb109f01bd  rust_export/case_010/layout.tsv
+          22d88c0a5f5ed66fae3a46a4ee7b9d52700de53bb8ebfde8cd90faf38c26740c  rust_export/case_010/trace.tsv
+          7b9f430aa618857c51b425b002e586019fd45eb5e6e7ea99d65dcdd05e5c351a  rust_export/case_010/words.bin
+          88014c3c7efebd3d08ec0e1db35fa996fc4b520860a2736966efab46bb28cda7  rust_export/case_011/folds.tsv
+          51676bacdf6f49841ea4a6398fbadf393ca4abdbe00b741eca49d26c1df5d9b3  rust_export/case_011/layout.tsv
+          77a2a7357d6fb541f0b509bc85ebc80d2a47c7b8daef584c37732c85bb0fc125  rust_export/case_011/trace.tsv
+          fa45809a574afb76e4399781120f9bbe43f1c50a2c5b12bfc80a238a1367c340  rust_export/case_011/words.bin
+          59fc271b9009a111d7c2de6fe28df8289b06a7df27ecfae86eeebd9b8c01872e  rust_export/case_012/folds.tsv
+          8242ee3c5746f598331b5f761ee6530fd8a5660b56105757764f6d0a66a7b660  rust_export/case_012/layout.tsv
+          dd0318cc27f6f496e9a3f9200ae3eb85cd1d6544fef2a507a2e554b93437af8c  rust_export/case_012/trace.tsv
+          cae80319eb25f42e607d1da16711746b53afe28455c13c02aebf517479b62d1b  rust_export/case_012/words.bin
+          13311384a9eca6e95f95ca06d7bdd51846de6668bd0d309df3f42426b1192345  rust_export/case_013/folds.tsv
+          b030f83aa14cfbb961c0aa45ef007abb78ad7f9c5726db85d16aff52144527ad  rust_export/case_013/layout.tsv
+          c920dd40851b044f5711e9e58671bfc1753cbf3d8c383cce8e5630f052f01a81  rust_export/case_013/trace.tsv
+          d453494ee2298ae9b54198fc234c0d738efcb32e91afab6fa0a2bea749f12d1d  rust_export/case_013/words.bin
+          dcb7b8a3ab079db31f8e02b0639686532145d0ad1da8ae93d8f41ab0a7c5801f  rust_export/case_014/folds.tsv
+          1b93a349d0ad6b7148c6998dd7e52463c4e76651764824fd16dd39ac8355d2d0  rust_export/case_014/layout.tsv
+          c896d745ceac203938a30dedc92c9d59f64c30d10caca211e0e47bf39cfa7e94  rust_export/case_014/trace.tsv
+          2943bd7bfa5177d24e6cd359b4565c75b4f7421fd1415fe8caa417616abea0e9  rust_export/case_014/words.bin
+          9e6144b1845016b9f7f99d344bae9513b678d2b78b8d60891ea91dcad9b4aeab  rust_export/case_015/folds.tsv
+          663065189f10b95eed0e991e5c8924bf02a52d86c866fb41fe27dac4bfffc35a  rust_export/case_015/layout.tsv
+          2b2b87667ebb1aba2cdb665a752b0418042f5a9e4d289a7a1a9795b39824dc8f  rust_export/case_015/trace.tsv
+          701a935b8f490a213f562f938b4dab0b8bba3a33279d49afb93e870813b97a14  rust_export/case_015/words.bin
+          5eff9ac05550b9458f12f072dcfa321d8b77430ab15ecf37d9642138cf2e4543  rust_export/case_016/folds.tsv
+          32cc731673e4fa7c3ddcb42f884b7aaea5799bd12218f9cf2a3c1eb7c6182cba  rust_export/case_016/layout.tsv
+          257ca7d26f31c072a8e189b92c97601584b769c0921b7a64b4d14da4719bacee  rust_export/case_016/trace.tsv
+          c479f67863c9f694727b661aa88a2c4ea9fa05591acc4b6d3915f9f0c8b36166  rust_export/case_016/words.bin
+          cbba39db42374f7f1c05b67c1a486a1867816d083ca3dfacb92e09961a8dfd28  rust_export/case_017/folds.tsv
+          868f919034d87b2063aa51414c92ec6997ce04ee2bb4542f69b60d83b84c3ac3  rust_export/case_017/layout.tsv
+          0d036d5af68435befbe4301b6f637f082f2d234117a57c7b11cb33a8056db525  rust_export/case_017/trace.tsv
+          eaface15f53baf66f5e8138b566180537b771ce104c71d70faf49dc2e3f2ee40  rust_export/case_017/words.bin
+          46295f455284559cbe0c7224ee64c97b44626e087659c57241bdf68652889597  rust_export/case_018/folds.tsv
+          eda358d7267819056908fef43de4ffee3c2f9c640a9b5a5444e83d90132cd9d5  rust_export/case_018/layout.tsv
+          dfc9e013ebfa0540bc653dbd0c556ee56f0aa90180eb22314738d48007953714  rust_export/case_018/trace.tsv
+          585715a6b08b52d3a47ad0a9437884a266bd8ae44382648d1f48f0cd91f728c3  rust_export/case_018/words.bin
+          23979f6258c2247af5e156788454c3f3fd360f5324000e7df7ff39b3c8ff8d3d  rust_export/case_019/folds.tsv
+          6cbd0cce51001e44d99b7358677564930d0e88f06536fe498f6bc32fbb39fe4b  rust_export/case_019/layout.tsv
+          4446addd7ede6e490919feb352c9b71c46d6414480ac4d934c5a32b66fd8dc00  rust_export/case_019/trace.tsv
+          0df798dcf6bc5fb091f73c290be098a68ddc8a3d298dbb5a05b7663e4c971730  rust_export/case_019/words.bin
+          3db93dba658f2bfbd4c13b0e666df726874ed73a15c03c0638ef741d6008fa3a  rust_export/case_024/folds.tsv
+          ca18e1638a16d372e41794187c107c619b53616909bb749e4e5c8950cdde8b49  rust_export/case_024/layout.tsv
+          f83e9d114fa27908ec955d86120e0e02172e3375acdb69fc759d12141dec49f0  rust_export/case_024/trace.tsv
+          216c16191715b1c85371df4111fe54afad4edee77ea4065184a2c207218fc491  rust_export/case_024/words.bin
+          7bbd59c72cafacd2a2ae73bf1cb535a3dc5164dcb78e6990268c038832739da7  rust_export/case_027/folds.tsv
+          62f31f54c83c3381e6af3e64f5fecf87c9e47fb2cfe0cd360826c1d234372222  rust_export/case_027/layout.tsv
+          68469121038190ad7264f61796065ac038f59e46bc49c13b95a31036ef4ef0e4  rust_export/case_027/trace.tsv
+          339d30a026b937c2ee5e1b1f138fab0798389bca98ffc84b9d247729a9220e17  rust_export/case_027/words.bin
+          0118bc102fdea7b3b1dd6a6893ec328f35d5f75d4a296d920f90b1bc9acec36f  rust_export/case_035/folds.tsv
+          1c1325a783ee732c05a78ab7143b0a100397497f9b0283df6383d9ce54ad3bd3  rust_export/case_035/layout.tsv
+          160de09380cca3ea69f5ab1508784cea3b1e276485ee1a8ac85b9646908e5bef  rust_export/case_035/trace.tsv
+          655f71933ecd08a7eeaacc835742b4362f9ba484aa65772795ffb70cf6d1b412  rust_export/case_035/words.bin
+          1e3a42faeb13eff94ac0fee3d2de8e283c8753049d275c1549d8ade3ca6aaa30  rust_export/case_051/folds.tsv
+          a40fce734e9e36f8aa95bf7aff4c20d14f91eb59d4528cb64d51056bee4cf52f  rust_export/case_051/layout.tsv
+          bded7e3b6960def56ef4c611982f57e9acfc4bef8b6384e556e01f56fe9ac97c  rust_export/case_051/trace.tsv
+          3522a64de1231dd1299c264c03db5804b561a4a647401f9ae15f125d7a622ba2  rust_export/case_051/words.bin
+          8ac790a047fe80669e60178967161cca26971b48790de9eac00689cb6d752cc7  rust_export/case_056/folds.tsv
+          9557d1c4ece40840e8bf261773d339feae42bbba9f844b842a22b2ef9acbfedf  rust_export/case_056/layout.tsv
+          4c42e03ab099329e6945534d1abce48e5d2a8c6479e923e1449814330442d4da  rust_export/case_056/trace.tsv
+          4795d6cc0de75ed5e4b01efeb8e8df20305fe3b56aaebac11f3529419ad96761  rust_export/case_056/words.bin
+          7b3cf8d30eb581321b3a7ee860d82aafcdc23c8beb45134adf5ffdd0115ad572  rust_export/case_058/folds.tsv
+          0e75e6aed4cb5ceb04ca3987f2d3da4424f81325467412590fae3e6597be5cf1  rust_export/case_058/layout.tsv
+          7f0442068f22cd5cbc72dd98263df8b0a56d75e659bfccf3ca3de08140871ba7  rust_export/case_058/trace.tsv
+          9c5f6531771f1ad3474280bcee0d544211818a50007d5ac87e434ee4dee1ee1c  rust_export/case_058/words.bin
+          fe31e47e81aee7e1f21996888f5d44f881c1bf581e7a62a9b325d96894a09d21  rust_export/case_064/folds.tsv
+          7d14c538ca85480d702a0642cc9b74cff77f58c3d62131d597e6d7739ea58fc9  rust_export/case_064/layout.tsv
+          a695c6ed4de92d4e5c48f5738ea4ceacd7dd666d02f151c36450a9fdcfbdf30f  rust_export/case_064/trace.tsv
+          cbb2c835116cb662b4f0def08399e827801c848d7ed129d65b3edce374ab5f1d  rust_export/case_064/words.bin
+          fe9dd23815f33f7bc8edddca74d4d0df1eac3498e9043393e1cc8fd1fe49eba2  rust_export/case_065/folds.tsv
+          f5e1db7490f102a1ce392958ef1d1219a83ea450947360d36088f10ae93de488  rust_export/case_065/layout.tsv
+          7dcf90efdd3f53500add6fc0f39a60315ed0321cdfd65eaffaf241d495340b35  rust_export/case_065/trace.tsv
+          f4b984bcf67d8e1d8ff62af5f4baf27851bd274706f4b36e1b10d97ef4f9f4e8  rust_export/case_065/words.bin
+          878e2d1e2033242da5b3be0d7cf2ea00f18972bbb1ce75ee37e314134b134c2f  rust_export/case_067/folds.tsv
+          5887cb9e6839a57c7a519f0788c6ad017f3c291e4cc126b8127ffa26b2e5cb8b  rust_export/case_067/layout.tsv
+          79e0fd49163e11cf6c785f7175985762fa12f109626a9217fe2d830207eacd5e  rust_export/case_067/trace.tsv
+          8e5e21483c67d56ef2f8ad53bbb7efe177d703ddc37de06717b4a2c283384c8b  rust_export/case_067/words.bin
+          643b3fd874ab4fe393f74962eab2b7ef50e088a91ed2e9b36c507f769bca2a27  rust_export/case_075/folds.tsv
+          efba85c1e8d29e4d23bff49e5bdd6c2273926a6738615a4157d5556c07b0dead  rust_export/case_075/layout.tsv
+          b521023a1fc66c21ff90d09571ce5da93847df2d006d802a874fad65eae7509d  rust_export/case_075/trace.tsv
+          39fddb7bcf0c99dcdaa86ae654c65ab47686b6a03a3e7dbebe62b31edbdd3cde  rust_export/case_075/words.bin
+          eb50114f9e45e3f6135751366045a81dbefbd6d6a0c06a771f79b80254019a2d  rust_export/plan.json
+          f9f342cdaf6481335caed18a6ca46010be104d5d49526b322cf3dee8089e9333  rust_export/source_commit.txt
+          560cb21385c85225648521571a2e2b6d912b1d8427e5821b059bf28b005b3a54  rust_export/summary.tsv
+          PINS
+          )
+          echo "$RUST_EXPORT_SUMS_SHA256  $d/rust_export/SHA256SUMS" | sha256sum -c -
+          (cd "$d/rust_export" && sha256sum -c --strict SHA256SUMS)
+      - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe
+          mkdir -p "$d/out"
+          { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "Part=${{ matrix.part }}"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if ! printf '%s' "$model" | grep -Eqx 'AMD EPYC (7763 64-Core|9V45 96-Core) Processor'; then
+            echo "V1441 probe rejected unapproved CPU $model" >&2
+            exit 86
+          fi
+      - name: Regenerate and verify the part's smoke cohorts
+        shell: bash
+        run: |
+          set -euo pipefail
+          k=Cingulum_Yale_MATLAB_Online/v1441_kit_a
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          case "$CPM_V1441_PROBE_PART" in P1) shard=A2 ;; P2) shard=A3 ;; *) exit 85 ;; esac
+          python3 -I -B "$k/kit_a_inputs.py" binary "$k/cases.json" smoke "$shard" "$k/input"
+          (cd "$k/input" && for m in *.json; do printf '%s  smoke/%s\n' "$(sha256sum "$m" | cut -d' ' -f1)" "$m"; done) > "$RUNNER_TEMP/manifests.got"
+          test "$(grep -Fxf "$RUNNER_TEMP/manifests.got" "$k/manifests.sha256" | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/manifests.got")"
+          (cd "$k/input" && sha256sum *) > "$d/out/input_sha256.txt"
+      - name: Fetch the exact reviewed original Yale and OHBM source, verify raw bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          k=Cingulum_Yale_MATLAB_Online/v1441_kit_a
+          for spec in yale:YaleMRRC/CPM:b903f83b476b745417b1f062f6777f5ffe118f1a ohbm:YaleMRRC/CPM_OHBM:708999b8bb27ae69722775c323da9f14ef6732c7; do
+            IFS=: read -r name repo commit <<< "$spec"
+            git init -q "$k/upstream/$name"
+            git -C "$k/upstream/$name" fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
+            test "$(git -C "$k/upstream/$name" rev-parse FETCH_HEAD)" = "$commit"
+            git -C "$k/upstream/$name" checkout -q --detach FETCH_HEAD
+            test -z "$(git -C "$k/upstream/$name" status --porcelain)"
+          done
+          (cd "$k/upstream" && sha256sum -c --strict ../upstream.sha256)
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        with:
+          release: R2026bU1
+          products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
+      - name: Enforce the genuine original binaries and the pinned MKL build
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
+          # Kit A's own executable and action-bundle pins, so the probe runs on the tooling Kit A runs on.
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          test "${MKL_NUM_THREADS-}" = 1 && test "${OMP_NUM_THREADS-}" = 1 && test "${MKL_CBWR-}" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          sha256sum "$file" "$mkl" "$real_matlab" >> "$d/out/original_cpu.txt"
+      - name: The probe, one original MATLAB process
+        timeout-minutes: 300
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe'); run_probe
+      - name: Manifest
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe
+          find out -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out/
+          column -t -s "$(printf '\t')" out/status.tsv | cut -c1-200 || true
+      - name: Preserve the probe's evidence and any rejected-CPU diagnostic
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1441-kit-a-probe-${{ matrix.part }}-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: Cingulum_Yale_MATLAB_Online/v1441_kit_a_probe/out
+          if-no-files-found: warn
+          retention-days: 90

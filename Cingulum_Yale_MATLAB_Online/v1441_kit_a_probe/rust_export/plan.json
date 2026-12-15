@@ -1,0 +1,259 @@
+{
+ "cohorts": "/mnt/v1441-probe/cohorts",
+ "cases": [
+  {
+   "case": 51,
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 3,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 56,
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "kfolds": 3,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 58,
+   "route": "partial",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 64,
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "kfolds": 5,
+   "iterations": 3,
+   "p": 0.01,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 65,
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.05,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 67,
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Spearman",
+   "covariates": []
+  },
+  {
+   "case": 75,
+   "route": "ohbm",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 10,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 11,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 3,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 12,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Spearman",
+   "covariates": []
+  },
+  {
+   "case": 13,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Kendall",
+   "covariates": []
+  },
+  {
+   "case": 14,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_null",
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 1e-08,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 15,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_one",
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 1e-08,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 16,
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 3,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 17,
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": [
+    "age"
+   ]
+  },
+  {
+   "case": 18,
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 19,
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": [
+    "age",
+    "motion",
+    "motion2"
+   ]
+  },
+  {
+   "case": 24,
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "kfolds": 5,
+   "iterations": 3,
+   "p": 0.01,
+   "seed": 1441,
+   "type": "Pearson",
+   "covariates": []
+  },
+  {
+   "case": 27,
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.05,
+   "seed": 1441,
+   "type": "Spearman",
+   "covariates": []
+  },
+  {
+   "case": 35,
+   "route": "ohbm",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "kfolds": 10,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665,
+   "type": "Pearson",
+   "covariates": []
+  }
+ ]
+}

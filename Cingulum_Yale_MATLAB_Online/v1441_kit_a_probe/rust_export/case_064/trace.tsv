@@ -1,0 +1,91 @@
+iter	fold	kind	step	position	column	value_hex	fired	rel_margin_hex
+1	1	downdate	1	2	2	3feea93b57ba6d81	0	4195ae3eb6d126ab
+1	1	downdate	1	3	3	3fd5e43d7df50784	0	417ef5979e38d5f1
+1	1	downdate	2	3	3	3fd4a552a9594cf2	0	417d3293384aab81
+1	1	pivot	1	-	-	40cacd94858e55e6 4082ca843ae1047d 403efbdeb14f4eda	-	-
+1	1	pivot	2	-	-	408264ccffbd699b 40321efeef34c3be	-	-
+1	1	pivot	3	-	-	4031991178ba39a3	-	-
+1	2	downdate	1	2	2	3fef2c71d0cf5ed2	0	41960b06c3ee3278
+1	2	downdate	1	3	3	3fd8f946c4278050	0	4181a8ba9f7b33c9
+1	2	downdate	2	3	3	3fd7846ca62bb436	0	4180a11532a8f6b5
+1	2	pivot	1	-	-	40ce4ee43cb3ff2b 4062874dd157c29d 403efbdeb14f4eda	-	-
+1	2	pivot	2	-	-	406249a80484b12c 40335ad06071c7c4	-	-
+1	2	pivot	3	-	-	4032c829aecbc513	-	-
+1	3	downdate	1	2	2	3feef0432c29bf49	0	4195e0789f9e07c4
+1	3	downdate	1	3	3	3fd7feeb0c29705a	0	4180f7b2ef1dce3f
+1	3	downdate	2	3	3	3fd65bfa8228f3cd	0	417f9eed8793d8b7
+1	3	pivot	1	-	-	40ca8ad348b0de98 4071ec49aedf36ad 403efbdeb14f4eda	-	-
+1	3	pivot	2	-	-	40719f8bfae1582f 4032f8d4b148bcc9	-	-
+1	3	pivot	3	-	-	4032504aa2cd6d4a	-	-
+1	4	downdate	1	2	2	3fef6eab07b5e45c	0	419639da7f8dcba3
+1	4	downdate	1	3	3	3fd74342d813f72e	0	4180730161630c21
+1	4	downdate	2	3	3	3fd61ae2ff503c4b	0	417f42dfc4243d9d
+1	4	pivot	1	-	-	40ccc46d8b9a6ff8 40915f98f9eff54a 403efbdeb14f4eda	-	-
+1	4	pivot	2	-	-	409137f8206a035f 4032ae122a655394	-	-
+1	4	pivot	3	-	-	4032358ee6f3ee3f	-	-
+1	5	downdate	1	2	2	3fee04eb5f81ea8a	0	41953a0efef80c44
+1	5	downdate	1	3	3	3fd7e7232d8f9ec6	0	4180e6e229040657
+1	5	downdate	2	3	3	3fd508897ff5e6fa	0	417dbee299fd3729
+1	5	pivot	1	-	-	40cbbbb1902ac87a 4059bb8caf646958 403efbdeb14f4eda	-	-
+1	5	pivot	2	-	-	4058ec68f14654ce 4032ef6bb487426c	-	-
+1	5	pivot	3	-	-	4031c327ca35f908	-	-
+2	1	downdate	1	2	2	3feed6f59463b181	0	4195ce94460ed6b5
+2	1	downdate	1	3	3	3fd709e00571be94	0	41804a6d66669af0
+2	1	downdate	2	3	3	3fd58ab7e7b1e144	0	417e76fd41793a82
+2	1	pivot	1	-	-	40cb02c456559df0 4076ac188cab5982 403efbdeb14f4eda	-	-
+2	1	pivot	2	-	-	407641e5801bf138 403296f986ca973c	-	-
+2	1	pivot	3	-	-	4031f9cb8ec2a470	-	-
+2	2	downdate	1	2	2	3fef40412175bec8	0	41961908ba02e61b
+2	2	downdate	1	3	3	3fd5439671bc509e	0	417e12653079e42b
+2	2	downdate	2	3	3	3fd45593df0dda63	0	417cc1cc58c1136c
+2	2	pivot	1	-	-	40cba7fedc359765 408219bfda302388 403efbdeb14f4eda	-	-
+2	2	pivot	2	-	-	4081e332d2972be1 4031dc0564d756b5	-	-
+2	2	pivot	3	-	-	403176f3e4529995	-	-
+2	3	downdate	1	2	2	3fef2551d2a4c7a8	0	419605fd01f54c57
+2	3	downdate	1	3	3	3fd7116f11092d84	0	41804fc5af032b9e
+2	3	downdate	2	3	3	3fd586124c925ac0	0	417e706ae61d85c3
+2	3	pivot	1	-	-	40ca14a6e96fc4c0 407580ceb7c369d8 403efbdeb14f4eda	-	-
+2	3	pivot	2	-	-	407536d6377a34db 40329a05f798f21c	-	-
+2	3	pivot	3	-	-	4031f7db1d961e24	-	-
+2	4	downdate	1	2	2	3fef19c682273a5a	0	4195fdd348e7b00c
+2	4	downdate	1	3	3	3fdcb1c80ca1577a	0	41844a4072a2960f
+2	4	downdate	2	3	3	3fd955c1800fcab3	0	4181ea1f301ca717
+2	4	pivot	1	-	-	40d0067dfcb7cb37 405fb4e0f64f4580 403efbdeb14f4eda	-	-
+2	4	pivot	2	-	-	405f42025dea19f6 4034bf1a05c168aa	-	-
+2	4	pivot	3	-	-	40337e8571ab989f	-	-
+2	5	downdate	1	2	2	3fef328e16af4377	0	41960f58df94aa8d
+2	5	downdate	1	3	3	3fd8d75040a9e594	0	418190b6ac657359
+2	5	downdate	2	3	3	3fd75d81422d59c2	0	41808590044f39fc
+2	5	pivot	1	-	-	40cc5f79ff3775fc 407e6aefc4386121 403efbdeb14f4eda	-	-
+2	5	pivot	2	-	-	407e08ac60c75c94 40334da2bfdec3b0	-	-
+2	5	pivot	3	-	-	4032b898a443a756	-	-
+3	1	downdate	1	2	2	3fef0dedfef5b643	0	4195f572f982b4a7
+3	1	downdate	1	3	3	3fd5562ea4429a1c	0	417e2cb12001d925
+3	1	downdate	2	3	3	3fd3f190dc3e7577	0	417c345c38a96477
+3	1	pivot	1	-	-	40cb168fb2e68298 408a779761aea90e 403efbdeb14f4eda	-	-
+3	1	pivot	2	-	-	408a12bb8f434736 4031e3d2b6a99734	-	-
+3	1	pivot	3	-	-	40314bcba5427ba2	-	-
+3	2	downdate	1	2	2	3fef155f8a1cc505	0	4195fab665bdc8ab
+3	2	downdate	1	3	3	3fda7418f0f2ce5a	0	4182b4988c520f46
+3	2	downdate	2	3	3	3fd889f7597812ef	0	41815a05521084fa
+3	2	pivot	1	-	-	40ce4b7b248b73a8 4083483e85874b31 403efbdeb14f4eda	-	-
+3	2	pivot	2	-	-	4083010a91d7cc2e 4033eb7ed791939f	-	-
+3	2	pivot	3	-	-	40332f7ddcdeae87	-	-
+3	3	downdate	1	2	2	3fefa643c0698f1c	0	4196612a8d58f72e
+3	3	downdate	1	3	3	3fd7a3d8747e259e	0	4180b74d0712302b
+3	3	downdate	2	3	3	3fd6f1c91f3d9e3e	0	41803964be6586ac
+3	3	pivot	1	-	-	40ca3d3985404eb9 4094257cfb3a925b 403efbdeb14f4eda	-	-
+3	3	pivot	2	-	-	40940929adb5f531 4032d4b1900bc86a	-	-
+3	3	pivot	3	-	-	40328d3ef4c397c5	-	-
+3	4	downdate	1	2	2	3feea361bba562a0	0	4195aa1bbe81166e
+3	4	downdate	1	3	3	3fd7e2108aa37722	0	4180e34be2b6ca4f
+3	4	downdate	2	3	3	3fd57e40e02086ae	0	417e655c755e6bbf
+3	4	pivot	1	-	-	40cd74944b7389e9 404f8edd32eec2e0 403efbdeb14f4eda	-	-
+3	4	pivot	2	-	-	404ee117e9560768 4032ed6939c2b22d	-	-
+3	4	pivot	3	-	-	4031f4976a825e87	-	-
+3	5	downdate	1	2	2	3fefa4b97cee280e	0	41966013c4031b49
+3	5	downdate	1	3	3	3fd7c16924f3a718	0	4180cc34e62e5eba
+3	5	downdate	2	3	3	3fd6f232f6929a82	0	418039af95b0873f
+3	5	pivot	1	-	-	40cc1efda5f9fde1 4086f7a9c87faa21 403efbdeb14f4eda	-	-
+3	5	pivot	2	-	-	4086d6d0d80c6b10 4032e0745ea8b636	-	-
+3	5	pivot	3	-	-	40328d69be875638	-	-

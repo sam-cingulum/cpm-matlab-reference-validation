@@ -1,0 +1,17 @@
+iter	fold	kind	step	position	column	value_hex	fired	rel_margin_hex
+1	1	downdate	1	2	2	3fedbb49a2c54840	0	419505fe380c4155
+1	1	downdate	1	3	3	3fd3f3655f860220	0	417c36f2cc6adb13
+1	1	downdate	2	3	3	3fd23a63ca3db960	0	4179c7458159e505
+1	1	pivot	1	-	-	40c1da4415fb07fe 4044dff5caba7258 4039d38b395ad1b2	-	-
+1	1	pivot	2	-	-	40441f11790a42d0 402cd6d3a236c09a	-	-
+1	1	pivot	3	-	-	402b90e41f1f7329	-	-
+1	2	downdate	1	3	3	3fd13d653a81253a	0	4178617bc172bd76
+1	2	pivot	1	-	-	40bf28709ae5c770 0000000000000000 4039d38b395ad1b2	-	-
+1	2	pivot	2	-	-	0000000000000000 402aceed1b25770a	-	-
+1	2	pivot	3	-	-	0000000000000000	-	-
+1	3	downdate	1	2	2	3fefc9ba3e396734	0	41967a3e03d78edb
+1	3	downdate	1	3	3	3fd26295fa48f174	0	417a001e073adc57
+1	3	downdate	2	3	3	3fd1e5f8a0901a34	0	41794fe2b4ab5be6
+1	3	pivot	1	-	-	40c1e698747f0eb4 4052c0334246de0e 4039d38b395ad1b2	-	-
+1	3	pivot	2	-	-	4052b045e3584f66 402baf38436dfab9	-	-
+1	3	pivot	3	-	-	402b50c477c64a7c	-	-
