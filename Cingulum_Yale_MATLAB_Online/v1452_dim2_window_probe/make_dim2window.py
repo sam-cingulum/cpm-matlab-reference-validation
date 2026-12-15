@@ -7,7 +7,9 @@ showed that every sum(X,2), mean(X,2), sum(X,3) and mean(X,3) word they recorded
 (19,800, 20,520] (N outputs, L terms). That rule was found after the words were seen (V1450 is STOP), and any rule
 consistent with V1447 + V1450 can still flip only where N >= 16 and 1,026 <= L <= 1,364: below 1,026 terms the two
 orders agree, N <= 15 is S at seven lengths, B starts at N 16 from L 1,365, and at L 2,048 B starts at N 2. V1452
-records that window at every (N, L) for sum2 (N 16..24), so the record does not depend on the clause's form.
+records that window at every (N, L) for sum2 (N 16..24), so the record does not depend on the clause's form, and
+records every shape where E (in that interval) can matter, N 16..20 with 19,800 < N*L <= 20,520, for mean2, sum3
+and mean3 too, so each op on its own pins E (lead review m1a278468d2b137d). 4,033 cases; the smoke 16.
 
 Writes, into OUT_DIR (flat), in V1447's formats:
 
@@ -18,7 +20,8 @@ Writes, into OUT_DIR (flat), in V1447's formats:
                 only (exact data movement): element k (0-based, column-major) of X is master(1 + mod(offset + k, M)).
                 Then one call (op). Fields:
                   id          1..N, the global case numbering
-                  part        W (sum2, every (N, L), N 16..24, L 1,026..1,364), M (mean2), T (dim 3 in the window),
+                  part        W (sum2, every (N, L), N 16..24, L 1,026..1,364), M (mean2), T (dim 3 in the window;
+                              M and T at every 16th L, the boundary lengths and every L with 19,800 < N*L <= 20,520),
                               R (dim 3, r0 at c 1,365 / 1,638 / 2,047), U (sum2, N 25..88 every 16th L),
                               F (controls: N 15, and N 16..19 at 2,047 and 2,048)
                   family      win, mean, d3, d3r0, upper, ctl15, ctl
@@ -74,6 +77,8 @@ E_BOUNDARY = 20480
 D3_AB = {16: (4, 4), 17: (1, 17), 18: (3, 6), 19: (19, 1), 20: (4, 5)}
 D3_R0 = {16: (2, 8), 20: (5, 4), 30: (5, 6), 43: (43, 1)}
 UPPER_N = (25, 32, 44, 64, 88)
+E_LO = 19800                       # V1450: E in (19,800, 20,520]
+E_HI = 20520
 
 
 def uniforms(dist, mode, chunk, count):
@@ -148,6 +153,16 @@ def window_lengths(n):
     return sorted(out)
 
 
+def e0_lengths(n):
+    """Every L in 1,026..2,047 with E_LO < n*L <= E_HI: where two E in that interval can differ for n outputs."""
+    return [length for length in range(W_L[0], 2048) if E_LO < n * length <= E_HI]
+
+
+def mt_lengths(n):
+    """M's and T's lengths: window_lengths(n) plus every e0_lengths(n) (lead review m1a278468d2b137d)."""
+    return sorted(set(window_lengths(n)) | set(e0_lengths(n)))
+
+
 def shape(case):
     if case["op"] in ("sum2", "mean2"):
         return case["rows"], case["cols"]
@@ -208,12 +223,12 @@ def shapes(mode):
             for r in range(16, 25):
                 add("W", "win", "sum2", "fz", r, length)
         for r in range(16, 21):                              # M: mean2, N 16..20
-            for length in window_lengths(r):
+            for length in mt_lengths(r):
                 add("M", "mean", "mean2", "fz", r, length)
         for op in ("sum3", "mean3"):                         # T: dim 3, a*b 16..20, the same lengths
             for n in sorted(D3_AB):
                 a, b = D3_AB[n]
-                for c in window_lengths(n):
+                for c in mt_lengths(n):
                     add("T", "d3", op, "fz", a=a, b=b, c=c)
         for op in ("sum3", "mean3"):                         # R: dim-3 r0, a*b 16/20/30/43 at c 1,365/1,638/2,047
             for n in sorted(D3_R0):

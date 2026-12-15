@@ -29,7 +29,7 @@ out=fullfile(root,'out_clean'); if ~exist(out,'dir'); mkdir(out); end
 input=fullfile(root,'input');
 mode=getenv('CPM_V1452_MODE');
 assert(any(strcmp(mode,{'probe','smoke'})));
-expected=3601; if strcmp(mode,'smoke'); expected=16; end
+expected=4033; if strcmp(mode,'smoke'); expected=16; end
 for rep=1:2
     assert(maxNumCompThreads==1);
     assert(capture_v1452(input,out,rep)==expected);

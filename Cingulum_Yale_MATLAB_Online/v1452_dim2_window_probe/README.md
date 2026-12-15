@@ -4,8 +4,9 @@ Synthetic inputs only (no patient data). A **disclosed, record-only** probe on g
 Update 1 (`release: R2026bU1`, `26.2.0.3433840 (R2026b) Update 1`) on an approved AMD EPYC 7763 or 9V45 runner,
 one thread, effective-MKL Gate B (clean ×2, probed ×2 in the battery process), exactly as V1447 and V1450. V12
 stays SEALED. **Nothing here is scored.** The words are recorded so that the private fitter can (1) find which
-registered rule chooses MATLAB's order and (2) write the per-(op, N, L) table of the window, which is the
-authoritative record whatever the verdict (design a-bb6528c5e0f0, lead ruling m1a2782e77c88fc6).
+registered rule chooses MATLAB's order, for each of the four op forms on its own (sum2 primary), and (2) write the per-(op, N, L) table of the window, which is the
+authoritative record whatever the verdict (design a-bb6528c5e0f0, lead ruling m1a2782e77c88fc6, lead review
+m1a278468d2b137d).
 
 **Why:** V1447 (run 49455356219) and V1450 (run 49468569964, 28 approved jobs, one words digest) found that every
 `sum(X,2)`, `mean(X,2)`, `sum(X,3)` and `mean(X,3)` word they recorded is either the serial order (S) or 1,024-term
@@ -15,7 +16,9 @@ N·L < E), with E in (19,800, 20,520]. Any rule that agrees with all of that can
 region: below L 1,026 the two orders give the same words; N ≤ 15 is S at seven lengths; from L 1,365 B starts at
 N 16; at L 2,048 B starts at N 2. What is left is N ≥ 16 at L 1,026 to 1,364. V1452 records that region at
 **every** (N, L) for `sum(X,2)` with N 16 to 24, plus N 25 to 88 at every 16th length, so the record stands
-whether the clause is a product or not.
+whether the clause is a product or not. For `mean(X,2)`, `sum(X,3)` and `mean(X,3)` it records every shape where E
+can still matter (N 16 to 20 with 19,800 < N·L ≤ 20,520, 167 shapes) as well, so each op's own cases pin E without
+leaning on sum2's.
 
 **Fixed before dispatch:** the private rule registry (`tests/parity/v1452_dim2_window/` in the engine repo: the
 family H<r0>,<E0> with r0 ∈ {15, 16, 17}, one E0 per class of the grid's products in (19,800, 20,520], every rule
@@ -42,23 +45,23 @@ is `master(1+mod(offset+k,M))`; then one call. V1452 has no −0 rows.
 
 **Offsets (V1450's seek, kept).** Case k starts at `((k−1)·104,729 + seek·7,919) mod M`, where `seek` is the first
 j ≥ 0 at which at least one output has different S and B1024 words (for `mean`, after the one division by L). Every
-probe case (3,601) and every smoke case (16) separates at seek 0. The weakest cases are at L = 1,026, where the two
-orders differ only in how the last two terms associate: W 22 × 1,026 and M 18 × 1,026 have 2 separating outputs,
-U 25 × 1,026 has 1. `test_every_case_separates_at_its_first_seek` checks every case with an independent
+probe case (4,033) and every smoke case (16) separates at seek 0. The weakest cases are at L = 1,026, where the two
+orders differ only in how the last two terms associate: T `sum(X,3)` 1 × 17 × 1,026 has 1 separating output,
+W 22 × 1,026 has 2. `test_every_case_separates_at_its_first_seek` checks every case with an independent
 formulation of the two sums.
 
-## Cases (one global numbering, probe 3,601 / smoke 16; all `record_only`, all in scope)
+## Cases (one global numbering, probe 4,033 / smoke 16; all `record_only`, all in scope)
 
 | Part | Family | MATLAB | Shapes | Cases (words) |
 |---|---|---|---|---|
 | W | `win` | `sum(X,2)` | rows 16 to 24 × **every** L from 1,026 to 1,364 | 3,051 (61,020) |
-| M | `mean` | `mean(X,2)` | rows 16 to 20 × every 16th L (1,026 to 1,362), plus Lb − 1, Lb, Lb + 1 for rows 16 to 19, where Lb = ⌈20,480 / N⌉ (1,280, 1,205, 1,138, 1,078) | 121 (2,172) |
-| T | `d3` | `sum(X,3)`, `mean(X,3)` | a×b ∈ {4×4, 1×17, 3×6, 19×1, 4×5} × M's lengths for N = a·b | 242 (4,344) |
+| M | `mean` | `mean(X,2)` | rows 16 to 20 × every 16th L (1,026 to 1,362), plus Lb − 1, Lb, Lb + 1 for rows 16 to 19, where Lb = ⌈20,480 / N⌉ (1,280, 1,205, 1,138, 1,078), plus every L with 19,800 < N·L ≤ 20,520 (167 shapes) | 265 (4,682) |
+| T | `d3` | `sum(X,3)`, `mean(X,3)` | a×b ∈ {4×4, 1×17, 3×6, 19×1, 4×5} × M's lengths for N = a·b | 530 (9,364) |
 | R | `d3r0` | `sum(X,3)`, `mean(X,3)` | a×b ∈ {2×8, 5×4, 5×6, 43×1} × c ∈ {1,365, 1,638, 2,047}: the row threshold for dim 3 | 24 (654) |
 | U | `upper` | `sum(X,2)` | rows {25, 32, 44, 64, 88} × every 16th L (design D2) | 110 (5,566) |
 | F | `ctl15`, `ctl` | `sum(X,2)` | rows 15 × every 8th L from 1,026 to 1,362, and at 1,365 and 2,047; rows 16 to 19 at 2,047 and 2,048 | 53 (815) |
 
-All inputs use `fz`. In total: 3,601 cases, 74,571 words and about 89.5 M array elements per repetition (V1450:
+All inputs use `fz`. In total: 4,033 cases, 82,101 words and about 98.2 M array elements per repetition (V1450:
 771 cases, 23,750 words, 34.2 M). The largest array is 88 × 1,362 (U).
 
 **Smoke (16 cases, run first):** every part and op, both ends of W (16 × 1,026 and 24 × 1,364), the predicted
@@ -76,11 +79,11 @@ The rename map, applied in order: `v1450_dim2_switch_probe` → `v1452_dim2_wind
 `1450` → `1452`.
 
 - `capture_v1452.m`: V1450's capture, renamed, nothing else changed.
-- `run_v1452.m` / `run_v1452_clean.m`: V1450's drivers, renamed, with the counts 3,601 / 16.
+- `run_v1452.m` / `run_v1452_clean.m`: V1450's drivers, renamed, with the counts 4,033 / 16.
 - Gate files, byte-identical to V1450's (and V1444's): `capture_entry.m`, `check_effective_mkl.m`,
   `clean_entry.m`, `effective_warmup.m`, `hash_loaded.py`, `mkl_probe.c`, `run_receipt.m`, `verify_effective.py`,
   `wrapper_static.sh`, `wrapper_target.c`, `wrapper_target.py`.
-- `pair_gate.py`: V1450's, plus an additive `v1452` suite (3,601/16 cases from `CPM_V1452_MODE`, every field
+- `pair_gate.py`: V1450's, plus an additive `v1452` suite (4,033/16 cases from `CPM_V1452_MODE`, every field
   `record_only`) and check_provenance's `V1452_DIM2_WINDOW_<MODE>` branch, placed first. Every suite's branch is
   listed in the file and tested. Without the V1452 branch, `finish` refuses a V1452 job with
   `PAIR_REFUSED: 'NoneType' object has no attribute 'upper'`, the defect of V1447 smoke run 49450187081; a test

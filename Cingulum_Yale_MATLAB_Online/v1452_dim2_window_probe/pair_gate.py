@@ -77,8 +77,8 @@ SUITES = {
     # V1452 dim2 window probe (disclosed, record only): sum/mean along dimension 2 and 3 over the window that
     # V1447 + V1450 leave open (N >= 16 at 1,026..1,364 terms, recorded at every (N, L) for sum2), V1427 layout, one
     # fields row per returned case, always `record_only` (design a-bb6528c5e0f0, lead ruling m1a2782e77c88fc6).
-    # Probe 3,601 cases, smoke 16 (set from CPM_V1452_MODE).
-    "v1452": {"cases": 3601, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
+    # Probe 4,033 cases, smoke 16 (set from CPM_V1452_MODE).
+    "v1452": {"cases": 4033, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
               "status": "case\tstatus\terror_id_hex\terror_text_hex\twarning_id_hex\twarning_text_hex\tconsole_hex",
               "field_classes": {"record_only": "record_only"}},
     "v1427": {"cases": 4794, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
@@ -148,7 +148,7 @@ def this_suite(suite):
     if found[0] == "v1452":
         mode = os.environ.get("CPM_V1452_MODE")
         require(mode in ("probe", "smoke"), "missing V1452 mode")
-        config["cases"] = 16 if mode == "smoke" else 3601
+        config["cases"] = 16 if mode == "smoke" else 4033
     return found[0], config
 
 

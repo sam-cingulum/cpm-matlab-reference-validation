@@ -54,7 +54,7 @@ RENAME = (("v1450_dim2_switch_probe", "v1452_dim2_window_probe"), ("V1450_DIM2_S
 # The copies: V1450 file -> V1452 file, and the declared changes after the rename, as (renamed V1450 text, V1452
 # text). Counts and pins are the only other differences, and the workflow test checks those against the files.
 COUNTS = ("expected=771; if strcmp(mode,'smoke'); expected=16; end",
-          "expected=3601; if strcmp(mode,'smoke'); expected=16; end")
+          "expected=4033; if strcmp(mode,'smoke'); expected=16; end")
 COPIES = {"capture_v1450.m": ("capture_v1452.m", ()),
           "run_v1450.m": ("run_v1452.m", (COUNTS,)),
           "run_v1450_clean.m": ("run_v1452_clean.m", (COUNTS,))}
@@ -135,8 +135,8 @@ def top_level_names(path):
 
 # The generator's declared differences from V1450's (after RENAME): the grid. Everything else is V1450's.
 V1450_GRID_ONLY = {"LADDER_L", "E_HI", "ladder_rows", "shapes"}
-V1452_GRID_ONLY = {"W_L", "EVERY16", "EVERY8", "E_BOUNDARY", "D3_AB", "D3_R0", "UPPER_N", "boundary_l",
-                   "window_lengths", "shapes"}
+V1452_GRID_ONLY = {"W_L", "EVERY16", "EVERY8", "E_BOUNDARY", "D3_AB", "D3_R0", "UPPER_N", "E_LO", "E_HI",
+                   "boundary_l", "window_lengths", "e0_lengths", "mt_lengths", "shapes"}
 
 
 class GeneratorTest(unittest.TestCase):
@@ -241,7 +241,7 @@ class SeekTest(unittest.TestCase):
                     self.assertFalse(self.separating_outputs(c, values[c["dist"]], (base + j * gen.SEEK_STEP) % m),
                                      (mode, c["id"], j))
                 seeks[c["seek"]] = seeks.get(c["seek"], 0) + 1
-            self.assertEqual(seeks, {"probe": {0: 3601}, "smoke": {0: 16}}[mode])
+            self.assertEqual(seeks, {"probe": {0: 4033}, "smoke": {0: 16}}[mode])
 
     def test_the_two_formulations_agree(self):
         import random
@@ -269,7 +269,7 @@ class SeekTest(unittest.TestCase):
 
 
 class CasesTest(unittest.TestCase):
-    PROBE = {("W", "win", "fz"): (3051, 61020), ("M", "mean", "fz"): (121, 2172), ("T", "d3", "fz"): (242, 4344),
+    PROBE = {("W", "win", "fz"): (3051, 61020), ("M", "mean", "fz"): (265, 4682), ("T", "d3", "fz"): (530, 9364),
              ("R", "d3r0", "fz"): (24, 654), ("U", "upper", "fz"): (110, 5566), ("F", "ctl15", "fz"): (45, 675),
              ("F", "ctl", "fz"): (8, 140)}
 
@@ -283,24 +283,28 @@ class CasesTest(unittest.TestCase):
 
     def test_probe_table_is_the_design(self):
         cases = gen.cases("probe")
-        self.assertEqual(len(cases), 3601)
+        self.assertEqual(len(cases), 4033)
         self.assertEqual(self.tally(cases), self.PROBE)
         words = elements = 0
         for c in cases:
             n, length = n_and_length(c)
             words, elements = words + c["words"], elements + n * length
-        self.assertEqual((words, elements), (74571, 89541851))
+        self.assertEqual((words, elements), (82101, 98240861))
         self.assertEqual(len(gen.cases("smoke")), 16)
 
     def test_grid_is_the_design_written_another_way(self):
-        """Design section 3 (D1, D2), restated from the design text, not from the generator's helpers."""
+        """Design section 3 (D1, D2) and lead review m1a278468d2b137d (M and T also hold every shape with
+        19,800 < N*L <= 20,520), restated from the design text, not from the generator's helpers."""
         boundary = {16: (1279, 1280, 1281), 17: (1204, 1205, 1206), 18: (1137, 1138, 1139), 19: (1077, 1078, 1079)}
         every16 = set(range(1026, 1363, 16))
         self.assertEqual(len(every16), 22)
+        e0 = {n: {l for l in range(1026, 2048) if 19800 < n * l <= 20520} for n in range(16, 21)}
+        self.assertEqual(len([1 for n in e0 for _ in e0[n]]), 167)
+        mt = {n: every16 | set(boundary.get(n, ())) | e0[n] for n in range(16, 21)}
         want = {("sum2", n, l) for n in range(16, 25) for l in range(1026, 1365)}                       # W
-        want |= {("mean2", n, l) for n in range(16, 21) for l in every16 | set(boundary.get(n, ()))}    # M
+        want |= {("mean2", n, l) for n in range(16, 21) for l in mt[n]}                                 # M
         for op in ("sum3", "mean3"):                                                                    # T, R
-            want |= {(op, n, l) for n in range(16, 21) for l in every16 | set(boundary.get(n, ()))}
+            want |= {(op, n, l) for n in range(16, 21) for l in mt[n]}
             want |= {(op, n, l) for n in (16, 20, 30, 43) for l in (1365, 1638, 2047)}
         want |= {("sum2", n, l) for n in (25, 32, 44, 64, 88) for l in every16}                         # U
         want |= {("sum2", 15, l) for l in set(range(1026, 1363, 8)) | {1365, 2047}}                      # F
@@ -419,13 +423,13 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(now, V1452_BRANCH.rstrip("\n").split("\n"))
         inserted = [ln for tag, i1, i2, j1, j2 in ops if tag == "insert" for ln in b[j1:j2]]
         self.assertEqual(inserted, [
-            '    "v1452": {"cases": 3601, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),',
+            '    "v1452": {"cases": 4033, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),',
             '              "status": "case\\tstatus\\terror_id_hex\\terror_text_hex\\twarning_id_hex\\twarning_text_hex\\tconsole_hex",',
             '              "field_classes": {"record_only": "record_only"}},',
             '    if found[0] == "v1452":',
             '        mode = os.environ.get("CPM_V1452_MODE")',
             '        require(mode in ("probe", "smoke"), "missing V1452 mode")',
-            '        config["cases"] = 16 if mode == "smoke" else 3601'])
+            '        config["cases"] = 16 if mode == "smoke" else 4033'])
 
     def provenance_case(self, pg, mode_var, mode, cases, classification):
         lscpu = "Model name: AMD EPYC 7763 64-Core Processor\nCPU MHz: 2445.4\n"
