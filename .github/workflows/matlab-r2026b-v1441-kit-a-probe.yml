@@ -22,7 +22,7 @@ jobs:
         part: [P1, P2]
         os: [ubuntu-22.04, ubuntu-24.04]
         # A hosted runner's CPU cannot be chosen; replicas give each part a chance at both approved CPUs (H4).
-        replica: [1, 2, 3]
+        replica: [1, 2, 3, 4, 5]
     runs-on: ${{ matrix.os }}
     env:
       CPM_MATRIX_OS: ${{ matrix.os }}
@@ -49,7 +49,7 @@ jobs:
           PINS
           )
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          2b07544d6e6dd373e31f5b8957dcbc23dd27c599310ba38197419daa7df28393  README.md
+          dc59b56f3a420074cabf7264f13d528918700a4703d04c650f97638fa4d825fe  README.md
           2ecfe16cb85df7aa4c3ad182257df0b41f6d05e2559f000b104dcbf4224fb536  probe_v1441.m
           c7483adde0de52096cb40f32262441b6ffcbe1aeaae083c400f2cb29f6a1fa13  run_probe.m
           1669e0639fe6ddfd32e00c69e1bfa02671f8273ab4190559733c3168ff228662  rust_export/SHA256SUMS

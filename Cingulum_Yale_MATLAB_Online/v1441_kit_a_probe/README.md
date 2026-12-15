@@ -68,5 +68,5 @@ A fold's trace is `VOID` when the mirror of geqp3 did not reproduce geqp3 bit fo
 ## Runner policy
 
 The approved CPU pool is the one Kit A uses: AMD EPYC 7763 or 9V45. A job on any other CPU refuses (exit 86)
-before MATLAB starts. The matrix is part × OS × 3 replicas, so each part has a chance at both approved CPUs. The
+before MATLAB starts. The matrix is part × OS × 5 replicas (20 jobs), so each part has a chance at both approved CPUs. The
 run is attempt 1 only, and it is dispatched by the lead.
