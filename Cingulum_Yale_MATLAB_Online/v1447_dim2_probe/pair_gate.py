@@ -347,7 +347,9 @@ def check_provenance(suite, config, record):
     expected = {"release": RELEASE, "cases": config["cases"], "initial_threads": 1, "final_threads": 1,
                 "run_id": environment["GITHUB_RUN_ID"], "public_commit": environment["GITHUB_SHA"],
                 "run_attempt": environment["GITHUB_RUN_ATTEMPT"], "job_os": record["job_os"]}
-    if environment.get("CPM_V1444_MODE"):
+    if environment.get("CPM_V1447_MODE"):
+        expected["classification"] = "V1447_DIM2_PROBE_" + environment["CPM_V1447_MODE"].upper()
+    elif environment.get("CPM_V1444_MODE"):
         expected["classification"] = "V1444_SUM89K_" + environment["CPM_V1444_MODE"].upper()
     elif "CPM_V1443_MODE" in environment and environment["CPM_V1443_MODE"]:
         expected["classification"] = "V1443_KIT_C_" + environment["CPM_V1443_MODE"].upper()

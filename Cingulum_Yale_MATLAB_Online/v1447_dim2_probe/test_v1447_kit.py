@@ -275,10 +275,46 @@ class SuiteTest(unittest.TestCase):
         import difflib
         ops = [op for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
         replaced = [(a[i1:i2], b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "insert"]
-        self.assertEqual(len(replaced), 1)
+        self.assertEqual(len(replaced), 2)
         (was,), (now,) = replaced[0]
         self.assertEqual(now, was.replace('"CPM_V1444_MODE", ', '"CPM_V1444_MODE", "CPM_V1447_MODE", '))
         self.assertNotEqual(now, was)
+        # V1447 smoke run 49450187081: check_provenance had no V1447 branch, so every approved job was refused
+        # ('NoneType' object has no attribute 'upper'). The one other change puts V1447's branch first.
+        (was,), now = replaced[1]
+        self.assertEqual(was, '    if environment.get("CPM_V1444_MODE"):')
+        self.assertEqual(now, ['    if environment.get("CPM_V1447_MODE"):',
+                               '        expected["classification"] = "V1447_DIM2_PROBE_" + environment["CPM_V1447_MODE"].upper()',
+                               '    elif environment.get("CPM_V1444_MODE"):'])
+
+    def test_pair_gate_accepts_v1447_provenance(self):
+        """check_provenance on fabricated V1447 provenance: the classification run_v1447*.m write is accepted,
+        any other suite's is refused (the smoke-run-49450187081 defect)."""
+        import tempfile
+        pg = load(HERE / "pair_gate.py", "v1447_pair_gate_provenance")
+        for runner in ("run_v1447.m", "run_v1447_clean.m"):
+            self.assertIn("prov=struct('classification',['V1447_DIM2_PROBE_',upper(mode)]", (HERE / runner).read_text())
+        lscpu = "Model name: AMD EPYC 7763 64-Core Processor\nCPU MHz: 2445.4\n"
+        for mode, cases in (("smoke", 29), ("probe", 417)):
+            env = {key: None for key in pg.ENVIRONMENT}
+            env.update(GITHUB_RUN_ID="7", GITHUB_SHA="c0ffee", GITHUB_RUN_ATTEMPT="1", CPM_V1447_MODE=mode)
+            record = {"environment": env, "job_os": "ubuntu-24.04", "cpu": pg.stable_cpu(lscpu)}
+            clean = {key: "same" for key in pg.PROVENANCE}
+            clean.update(release=pg.RELEASE, cases=cases, initial_threads=1, final_threads=1, run_id="7",
+                         public_commit="c0ffee", run_attempt="1", job_os="ubuntu-24.04", V12="SEALED", lscpu=lscpu,
+                         classification="V1447_DIM2_PROBE_" + mode.upper())
+            for wrong in (None, "V1444_SUM89K_" + mode.upper(), "V1433_DIRECT_CPM_CV_" + mode.upper()):
+                prov = dict(clean, classification=wrong or clean["classification"])
+                with tempfile.TemporaryDirectory() as tmp:
+                    suite = pathlib.Path(tmp)
+                    for folder, value in (("out_clean", prov), ("out", dict(prov, **{k: 1 for k in pg.PROBED_PROVENANCE}))):
+                        (suite / folder).mkdir()
+                        (suite / folder / "provenance.json").write_text(json.dumps(value))
+                    if wrong is None:
+                        pg.check_provenance(suite, {"cases": cases}, record)
+                    else:
+                        with self.assertRaises(pg.ve.GateError):
+                            pg.check_provenance(suite, {"cases": cases}, record)
 
     def test_runners_are_v1444s_with_the_listed_changes(self):
         for v1444, v1447 in (("run_v1444.m", "run_v1447.m"), ("run_v1444_clean.m", "run_v1447_clean.m")):
