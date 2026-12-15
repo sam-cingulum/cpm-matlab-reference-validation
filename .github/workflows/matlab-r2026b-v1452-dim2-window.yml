@@ -39,7 +39,7 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/v1452_dim2_window_probe
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          5c82cfb8aacdd4be83983cb722cf35f4148c7190b6257111ac87f8dea9f0ee0a  README.md
+          cdb77a7116add5c175dd3f6bc407fc683ba4d1bb3bf0ea78b17f63b417a42431  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           829a6b5bdd446612bd5896a136d26b291a8471c10908f92fedf527ef4f8b2218  capture_v1452.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m

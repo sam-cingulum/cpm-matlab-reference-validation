@@ -64,6 +64,10 @@ formulation of the two sums.
 All inputs use `fz`. In total: 4,033 cases, 82,101 words and about 98.2 M array elements per repetition (V1450:
 771 cases, 23,750 words, 34.2 M). The largest array is 88 × 1,362 (U).
 
+**Expected cost, scaled from V1450's probe jobs by case count (× 5.2):** about 4.5 min per probe job, and at most
+about 17 min even if all of V1450's slowest job (199 s) grew × 5.2, inside each MATLAB step's 35 min and the job's
+150 min; about 3.0 MB per job artifact (V1450 1.17 MB), at most about 241 MB if all 80 jobs pass the CPU gate.
+
 **Smoke (16 cases, run first):** every part and op, both ends of W (16 × 1,026 and 24 × 1,364), the predicted
 boundary pairs 16 × 1,279/1,280 and 19 × 1,077/1,078, and the largest array (88 × 1,362). Its purpose is to check
 the harness, the counts and the time. `capture_v1452.m` prints each case's build and call time and MATLAB's peak
