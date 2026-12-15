@@ -1,0 +1,31 @@
+iter	fold	kind	step	position	column	value_hex	fired	rel_margin_hex
+1	1	downdate	1	2	2	3feed22587faf79d	0	4195cb2d157623b7
+1	1	downdate	1	3	3	3fd127b618acea70	0	417842d144f04b5e
+1	1	downdate	2	3	3	3fd008e4845ce45c	0	4176ad31d1b4294f
+1	1	pivot	1	-	-	40da8766ff4c6df7 40d0d6172d5658b9 403c48c6001f0ac0	-	-
+1	1	pivot	2	-	-	40d085f004774995 402d4997e0714970	-	-
+1	1	pivot	3	-	-	402c50a115d77466	-	-
+1	2	downdate	1	2	2	3fee9e85b58f62d9	0	4195a6ac162599e4
+1	2	downdate	1	3	3	3fd1ea1934386e7a	0	417955b8ee5385af
+1	2	downdate	2	3	3	3fd05f76370a784a	0	4177279f3166f22b
+1	2	pivot	1	-	-	40da9d95b61d6bc1 406c49009cce7169 403c48c6001f0ac0	-	-
+1	2	pivot	2	-	-	406bab0eeebffd01 402dedba1adca79f	-	-
+1	2	pivot	3	-	-	402c9caa1fdc2871	-	-
+1	3	downdate	1	2	2	3fee7921a750723c	0	41958c3b9efd4fd6
+1	3	downdate	1	3	3	3fd1ddd22ead5b62	0	4179445c06f0df8d
+1	3	downdate	2	3	3	3fd010996a35f76c	0	4176b817eb04da85
+1	3	pivot	1	-	-	40daf5e27985f10c 407d0062a72f449b 403c48c6001f0ac0	-	-
+1	3	pivot	2	-	-	407c4d1960de7613 402de376e9fe72fb	-	-
+1	3	pivot	3	-	-	402c576e30bfe46d	-	-
+1	4	downdate	1	2	2	3fef34ed15d2dd9d	0	4196110615b57a84
+1	4	downdate	1	3	3	3fd9413f15d2ca78	0	4181db9e9579e821
+1	4	downdate	2	3	3	3fd8156ec6829664	0	4181079e81515ba3
+1	4	pivot	1	-	-	40de82e9cc8b4e9a 4060e697c76ba2c3 403c48c6001f0ac0	-	-
+1	4	pivot	2	-	-	4060b0a138c454c0 4031c47e35356e4d	-	-
+1	4	pivot	3	-	-	403159c6f6915289	-	-
+1	5	downdate	1	2	2	3fef43d50f026a92	0	41961b9062ad3637
+1	5	downdate	1	3	3	3fd19c0b7f0eb70a	0	4178e756876b273b
+1	5	downdate	2	3	3	3fd0946443a61b0b	0	41777279db3cd548
+1	5	pivot	1	-	-	40da919f5a0b29d0 4088e8a4649faf45 403c48c6001f0ac0	-	-
+1	5	pivot	2	-	-	40889efb6143b793 402dac3f56b3a179	-	-
+1	5	pivot	3	-	-	402ccac4796dd16f	-	-
