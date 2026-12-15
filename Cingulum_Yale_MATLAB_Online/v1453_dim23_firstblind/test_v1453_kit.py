@@ -95,7 +95,15 @@ SUITE_LIST_V1453 = ("sha256sum README.md SMOKE_SEED capture_entry.m capture_v145
                     "clean_entry.m effective_warmup.m hash_loaded.py make_dim23blind.py mkl_probe.c pair_gate.py "
                     "run_receipt.m run_v1453.m run_v1453_clean.m smoke.sha256 test_v1453_kit.py verify_effective.py "
                     "wrapper_static.sh wrapper_target.c wrapper_target.py)")
-WF_COMMON = (("\n".join(REGENERATE_V1452), "\n".join(REGENERATE_V1453)), (SUITE_LIST_V1452, SUITE_LIST_V1453))
+# V1452's matrix comment names a fill rule V1453's scorer does not have (lead review m1a27b03d2fd7698 f).
+REPLICA_RULE_V1452 = (
+    "      # give every OS a chance at an approved CPU; the private scorer takes the lowest-numbered replica per OS\n"
+    "      # and CPU model, whatever its outcome (README); rerunning is never done.")
+REPLICA_RULE_V1453 = (
+    "      # give every OS a chance at an approved CPU. The private scorer audits every approved draw and all must agree;\n"
+    "      # one lost before MATLAB is listed, not scored (README, \"Gate, draws and cost\"); rerunning is never done.")
+WF_COMMON = (("\n".join(REGENERATE_V1452), "\n".join(REGENERATE_V1453)), (SUITE_LIST_V1452, SUITE_LIST_V1453),
+             (REPLICA_RULE_V1452, REPLICA_RULE_V1453))
 WF_PAIRS = (
     ("matlab-r2026b-v1452-dim2-window.yml", "matlab-r2026b-v1453-dim23-firstblind.yml", "holdout", WF_COMMON + (
         ('name: "MATLAB R2026b V1453 dim2 window probe, sum and mean along dimension 2 and 3 over the open window (N 16+, 1,026 to 1,364 terms), record only, one thread, effective MKL gate B"',
@@ -817,6 +825,56 @@ class SuiteTest(unittest.TestCase):
             ours = re.search(r"\nfunction [^\n]*\b%s\(.*?\nend\n" % name, (HERE / "capture_v1453.m").read_text(), re.S)
             theirs = re.search(r"\nfunction [^\n]*\b%s\(.*?\nend\n" % name, (V1452 / "capture_v1452.m").read_text(), re.S)
             self.assertEqual(ours.group(0), renamed(theirs.group(0)), name)
+
+
+    def test_capture_checks_the_exact_shape(self):
+        """Lead review m1a27b03d2fd7698 (e): before any word is written, a returned result must have the case's exact
+        size, else the case records the error v1453:shape and no words; put() then writes rows x pages (sum2, mean2)
+        or a x b (sum3, mean3), which the scorer checks field by field."""
+        text = (HERE / "capture_v1453.m").read_text()
+        check = ("    [state,eid,emsg,wid,wmsg,console,vals]=call(@() op(q.op,X),1);\n"
+                 "    if strcmp(state,'returned') && ~isequal(size(vals{1}),expected_size(q))\n"
+                 "        state='error'; eid='v1453:shape';\n"
+                 "        emsg=sprintf('size [%s], not [%s]',num2str(size(vals{1})),num2str(expected_size(q)));\n"
+                 "    end\n"
+                 "    record(files,n,state,eid,emsg,wid,wmsg,console);\n"
+                 "    if strcmp(state,'returned')\n")
+        self.assertEqual(text.count(check), 1)
+        self.assertLess(text.index(check), text.index("put(files,n,q.class,vals{1});"))
+        body = re.search(r"\nfunction s=expected_size\(q\)\n.*?\nend\n", text, re.S).group(0)
+        self.assertIn("        if q.pages>1; s=[q.rows,1,q.pages]; else; s=[q.rows,1]; end\n", body)
+        self.assertIn("    case {'sum3','mean3'}; s=[q.a,q.b];\n", body)
+        self.assertIn("v=reshape(v,size(v,1),[]);", text)
+
+        def written(c):  # MATLAB's size, then put()'s reshape(v,size(v,1),[])
+            if c["op"] in ("sum2", "mean2"):
+                size = (c["rows"], 1, c["pages"]) if c["pages"] > 1 else (c["rows"], 1)
+            else:
+                size = (c["a"], c["b"])
+            n = 1
+            for d in size:
+                n *= d
+            return size[0], n // size[0]
+
+        for seed in (SMOKE, 1):
+            for c in gen.cases(seed):
+                want = (c["rows"], c["pages"]) if c["op"] in ("sum2", "mean2") else (c["a"], c["b"])
+                self.assertEqual(written(c), want, c["id"])
+                self.assertEqual(want[0] * want[1], c["words"], c["id"])
+
+    def test_no_lowest_numbered_replica_rule(self):
+        """Lead review m1a27b03d2fd7698 (f): the matrix comment no longer names V1452's replica rule, and the README
+        states the draw states and the per-OS rule the scorer applies."""
+        for _, name, _, _ in WF_PAIRS:
+            text = (WORKFLOWS / name).read_text()
+            self.assertNotIn("lowest-numbered", text, name)
+            self.assertEqual(text.count(REPLICA_RULE_V1453), 1, name)
+        readme = (HERE / "README.md").read_text()
+        gate = readme[readme.index("## Gate, draws and cost"):readme.index("## Kit (")]
+        for phrase in ("**LOST:**", "A draw with no artifact is also LOST", "more than 3 draws in all are LOST",
+                       "each of ubuntu-22.04 and ubuntu-24.04 needs at least one", "by OS × CPU model",
+                       '"Clean run, two original', '"Reject CPUs outside the approved AMD 7763 or 9V45 pool"'):
+            self.assertIn(phrase, gate)
 
 
 class WorkflowTest(unittest.TestCase):

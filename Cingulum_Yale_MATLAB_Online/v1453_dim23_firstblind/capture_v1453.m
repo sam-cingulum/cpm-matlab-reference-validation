@@ -9,8 +9,10 @@ function n=capture_v1453(input,out,rep)
 % column-major; a rows x 1 x pages result is written as rows x pages, the same words in the same order),
 % fields_<rep>.csv (case,field,rows,columns,class,word_bytes; the field is the case's class: scored, w1 or
 % extrapolation) and status_<rep>.tsv (case, returned|error, error id/text, lastwarn id/text, console, all UTF-8
-% hex or '-'). Each case's build and call time, and the process's peak resident set so far (VmHWM from
-% /proc/self/status), are printed to the job log only; neither reaches a record file. No forecast is read.
+% hex or '-'). A returned result whose size is not the case's exact shape (rows x 1, rows x 1 x pages, or a x b)
+% is recorded as an error (v1453:shape, the two sizes) and writes no words. Each case's build and call time, and
+% the process's peak resident set so far (VmHWM from /proc/self/status), are printed to the job log only; neither
+% reaches a record file. No forecast is read.
 files=[fopen(fullfile(out,sprintf('words_%d.bin',rep)),'w','ieee-le'), ...
     fopen(fullfile(out,sprintf('fields_%d.csv',rep)),'w'), ...
     fopen(fullfile(out,sprintf('status_%d.tsv',rep)),'w')];
@@ -37,6 +39,10 @@ for j=1:numel(cs)
     t1=toc(t0);
     n=n+1;
     [state,eid,emsg,wid,wmsg,console,vals]=call(@() op(q.op,X),1);
+    if strcmp(state,'returned') && ~isequal(size(vals{1}),expected_size(q))
+        state='error'; eid='v1453:shape';
+        emsg=sprintf('size [%s], not [%s]',num2str(size(vals{1})),num2str(expected_size(q)));
+    end
     record(files,n,state,eid,emsg,wid,wmsg,console);
     if strcmp(state,'returned')
         assert(numel(vals{1})==q.words,'case %d returned %d words, not %d',n,numel(vals{1}),q.words);
@@ -75,6 +81,17 @@ if q.zero_mod>0
         [i,jj]=ind2sub(dims(1:2),r);
         for p=1:numel(r); X(i(p),jj(p),:)=negzero; end
     end
+end
+end
+
+function s=expected_size(q)
+% The result's exact size: rows x 1 (2-D) or rows x 1 x pages (3-D) for sum(X,2) and mean(X,2); a x b for
+% sum(X,3) and mean(X,3).
+switch q.op
+    case {'sum2','mean2'}
+        if q.pages>1; s=[q.rows,1,q.pages]; else; s=[q.rows,1]; end
+    case {'sum3','mean3'}; s=[q.a,q.b];
+    otherwise; error('v1453:op','unknown op %s',q.op);
 end
 end
 

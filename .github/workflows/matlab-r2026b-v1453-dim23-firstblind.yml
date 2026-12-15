@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       # A hosted runner's CPU cannot be chosen: a job on an unapproved CPU refuses before MATLAB. Replicas
-      # give every OS a chance at an approved CPU; the private scorer takes the lowest-numbered replica per OS
-      # and CPU model, whatever its outcome (README); rerunning is never done.
+      # give every OS a chance at an approved CPU. The private scorer audits every approved draw and all must agree;
+      # one lost before MATLAB is listed, not scored (README, "Gate, draws and cost"); rerunning is never done.
       max-parallel: 12
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
@@ -42,10 +42,10 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/v1453_dim23_firstblind
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          c8ca9947bef463e990f88d27e947589217205e428c45ee115f246e5b7bcbe4f9  README.md
+          769fe26ea2a03d636d2391a42a7e804eb13223e30589e7c7fae57785e949417d  README.md
           0cf4d5933ab68f10d591c776eaaecf2ef6f38248bf26c7d1690847188b7c7c1e  SMOKE_SEED
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
-          a5e46e0812f5848de19bc11ff6fafb2a90727cfe431e6db5aee14e9b454a6284  capture_v1453.m
+          c9bc7327db03fa7d549d117925ee9e03c2638e8d0781b8528ce3a6bf86421d8d  capture_v1453.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
           06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
@@ -57,7 +57,7 @@ jobs:
           574e8fcd5006b74606a5c6119bc0ccc940312188edb540e49e190915327c0cd1  run_v1453.m
           44204b082b25af955a5115a27fa0993e6e347bc5951af2dfaa45971862997820  run_v1453_clean.m
           0e6a5db00c38dc675034d35813cbf0671938c3c45f5b7e397f4661249893e409  smoke.sha256
-          aa0c7f82d2d3ceb3bcfac32858a54fcd6e80df5be3114f94c5c78f0592a49c87  test_v1453_kit.py
+          b2304751a30648e21ce418e79da969a38f5a2a97230a7cf3eaaac2e64b44e2c3  test_v1453_kit.py
           fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
           9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c

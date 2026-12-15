@@ -97,6 +97,24 @@ The gate is V1452's, with the same CPU guard: exact model strings `AMD EPYC 7763
 `AMD EPYC 9V45 96-Core Processor`, otherwise exit 86. Draws: 1 shard × 2 OS × 40 replicas (smoke: 12). There is no
 fill rule: attempt 1 only, never rerun.
 
+The private scorer audits every draw, its artifact's custody first (the ZIP's SHA-256 equals the API digest before
+any member is read), and sorts each into one state (lead review m1a27b03d2fd7698):
+- **scored:** the job succeeded on an approved CPU, its log binds the artifact, and the draw passes every check,
+  Gate B reconstructed included. Every scored draw is compared with the forecast, and all must hold one words digest.
+- **refused CPU:** the job failed at "Reject CPUs outside the approved AMD 7763 or 9V45 pool" on an unapproved
+  model. Not scored, and it does not block.
+- **LOST:** an approved model in the custody-checked `original_cpu.txt`, a job that did not succeed, no
+  `words_`/`fields_`/`status_` file in `out/` or `out_clean/`, and a first failed step before "Clean run, two original
+  MATLAB repetitions…" (e.g. setup-matlab exit 255). A draw with no artifact is also LOST (CPU unknown). A LOST draw
+  is listed with its step, never scored, never counts as an OS's scored draw, and does not block.
+- **STOP:** anything else: an approved job that failed once MATLAB started (a timeout, out of memory), an unapproved
+  model in a successful job, an approved model refused at the CPU step, a draw failing any check, or two scored
+  draws whose words differ.
+
+The verdict is STOP if any draw stops. It is **NO VERDICT** if more than 3 draws in all are LOST, or if an OS has no
+scored draw (per OS: each of ubuntu-22.04 and ubuntu-24.04 needs at least one). Otherwise it gives the three lines
+(A-H and Z; W1; X and W2) and a census of the scored draws by OS × CPU model, so the ledger names the CPUs covered.
+
 Expected cost, scaled by elements from V1447's probe (3.19 G per repetition, 5-13 min per job, 2.8 GB VmHWM):
 about 3-6 min per job, 2-3 GB, and about 16 MB of words per job. The timeouts are V1452's: 35-minute MATLAB
 steps, and 150-minute (holdout) or 90-minute (smoke) jobs.
@@ -116,7 +134,10 @@ The rename map, applied in order: `v1452_dim2_window_probe` → `v1453_dim23_fir
   - 3-D `sum(X,2)` builds (rows × L × pages; a rows × 1 × pages result is written as rows × pages, the same
     words in the same order);
   - the `mz` master;
-  - fields named for the case's class.
+  - fields named for the case's class;
+  - the exact shape: a returned result must be rows × 1 (2-D) or rows × 1 × pages (3-D) for `sum(X,2)` and
+    `mean(X,2)`, and a × b for `sum(X,3)` and `mean(X,3)`; otherwise the case records the error `v1453:shape`
+    (the two sizes) and no words.
 
   Its call, record, op and status code are V1452's.
 - **`pair_gate.py`:** V1452's, plus V1453's suite entry, mode and `check_provenance` branch. The fields must
@@ -126,7 +147,8 @@ The rename map, applied in order: `v1452_dim2_window_probe` → `v1453_dim23_fir
   - the holdout's mode and its seed line;
   - the input step (seed, pins, six input files);
   - the suite list;
-  - the smoke's draw comment.
+  - the smoke's draw comment;
+  - the matrix comment on replicas (V1452's names a lowest-numbered-replica rule this scorer does not have).
 
   Pins and counts besides.
 
