@@ -23,7 +23,8 @@ n=0;
 for j=1:numel(cs)
     q=cs(j); assert(q.id==j);
     if ~any(strcmp(q.family,{'vsum','msum1','msum2','msum2s'})); continue; end
-    assert(strcmp(q.class,'scored') && isempty(q.nan_starts));
+    % msum2/msum2s are record only in V1444 since lead ruling m1a2771710206276; T records them all the same.
+    assert(isempty(q.nan_starts) && (strcmp(q.class,'scored') || any(strcmp(q.family,{'msum2','msum2s'}))));
     x=P.(q.dist)(q.first:q.first+q.count-1);
     switch q.orient
         case 'col'; X=x;
