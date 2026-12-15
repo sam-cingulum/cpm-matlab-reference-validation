@@ -34,7 +34,7 @@ An **additional, independently generated synthetic-only generalisation battery**
 
 ## Run and review
 
-Start the **Genuine MathWorks MATLAB | Yale CPM synthetic reference** workflow from GitHub Actions. Its `genuine-mathworks-yale-parity-results` artifact contains six `MATLAB_RESULTS_<scenario>.zip` files, when executed successfully. A failed MATLAB run must be investigated and **must not be called parity**.
+The **Genuine MathWorks MATLAB | Yale CPM synthetic reference** workflow (`genuine-matlab-parity.yml`) was **retired on 2026-12-15**. It compared MATLAB within a tolerance against Rust outputs frozen on 2026-11-10, did not pin the MATLAB update or the runner CPU, and started MATLAB on every merge to `main` although nothing consumed its results. Its past runs, including run 42778729555 above, stay in the Actions history as historical evidence. The six-configuration battery is to be re-run once, on the public `pack_fixtures/` inputs, by a pinned disclosed-input reference kit; the private engine then checks the recorded words offline with no tolerance. A failed MATLAB run must be investigated and **must not be called parity**.
 
 The private engine independently compares any returned reference ZIPs with the pinned input hashes through `tests/matlab_free/verify_returned.py`. Its previous GNU Octave original-source (36/36) and independent SciPy/NumPy/scikit-learn (30/30) results are different evidence tiers, not substitutes for genuine MATLAB.
 
