@@ -62,8 +62,9 @@ mod-4 −0 positions, so every op and every −0 branch the probe uses is reache
 two largest arrays** (1,200 × 143,641 `sum(X,2)` and 379 × 379 × 1,025 `sum(X,3)`), so it measures peak memory and
 the slowest builds. Its purpose is to check the harness, the counts and the time. `capture_v1447.m` prints each
 case's build and call time to the job log (not to the record). If one repetition of the probe would exceed 6
-minutes, the 379 × 379 dim-3 case and the 1,200-row an/cx rows are dropped first, and the lead is told before the
-probe is dispatched (lead ruling 3).
+minutes, the first to go are the 379 × 379 × 1,025 `sum(X,3)` case (id 411), then the 14 fz 1,200-row `sum(X,2)`
+cases (ids 85–98, every part A length). The an and cx rows stop at 379 rows, so none of them is 1,200 rows. Any such
+drop is a kit change, reviewed by the lead before the probe is dispatched (lead ruling 3).
 
 Every result is written under the field name `record_only`. `pair_gate.py` checks each field name against its
 class in `cases.json` and requires clean == probed.
