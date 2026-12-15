@@ -6,10 +6,12 @@ Design a-a539ed815ecd, lead ruling m1a279085f042ccf (D1-D6 yes): a disclosed-inp
 original Yale entry points on the six public pack scenarios, on the V1452 kit's template (gate B, R2026bU1, attempt
 1, 12 replicas x 2 OS). This file is the declared difference from V1452's kit, and it checks:
   - the suite is exactly its 18 files; the 11 gate files are byte copies of V1452's (and V1444's);
-  - each runner is V1452's after RENAME and RUNNER_CHANGES, nothing else, and a one-character change is caught;
+  - each runner is V1452's after RENAME and RUNNER_CHANGES (the clean runner also CLEAN), nothing else, and a
+    one-character change is caught;
   - capture_y36.m's capture_profile and original_profile are run_yale36_original_only.m's, byte for byte, and its
     scenarios and profiles are that driver's and pair_gate.py's;
-  - inputs.sha256 pins the 18 pack_fixtures/ .mat files as they are on disk, and never names the holdout fixtures/;
+  - inputs.sha256 pins the 18 pack_fixtures/ .mat files as they are on disk; the holdout fixtures/ is never named
+    and never opened (not even hashed);
   - pair_gate.py is V1452's plus PG_INSERTS and PG_REPLACES only; every suite's provenance branch is listed and
     tested; `finish` runs end to end on a fabricated Y36 job and refuses a changed word, a forged case and a missing
     file; with the Y36 branch dropped it gives the V1447 smoke run 49450187081 refusal;
@@ -94,8 +96,15 @@ WARNINGS = ("warning('off','backtrace');",
 MODE = ("assert(any(strcmp(mode,{'probe','smoke'})));\nexpected=4033; if strcmp(mode,'smoke'); expected=16; end",
         "assert(strcmp(mode,'record'));\nexpected=36;")
 RUNNER_CHANGES = (PURPOSE, YALE, WHICH, WARNINGS, MODE)
-# run_y36.m and run_y36_clean.m: V1452's runners after RENAME and RUNNER_CHANGES, nothing else.
-RUNNERS = {"run_v1452.m": "run_y36.m", "run_v1452_clean.m": "run_y36_clean.m"}
+# The clean runner's header must be literally true: it adds the pinned Yale folders (YALE), never the probe folder.
+CLEAN = ("% The clean run (Sam, 30 Nov 2026): run_y36.m of the registered suite, with no warm-up, MEX compile, probe or\n"
+         "% addpath. The README lists each difference. Current MKL_NUM_THREADS is recorded only (MATLAB clears it).\n",
+         "% The clean run (Sam, 30 Nov 2026): run_y36.m of the registered suite, with no warm-up, MEX compile or probe. It\n"
+         "% adds only the pinned Yale source folders to the path, never the probe folder. The README lists each difference.\n"
+         "% Current MKL_NUM_THREADS is recorded only (MATLAB clears it).\n")
+# run_y36.m and run_y36_clean.m: V1452's runners after RENAME and their declared changes, nothing else.
+RUNNERS = {"run_v1452.m": ("run_y36.m", RUNNER_CHANGES),
+           "run_v1452_clean.m": ("run_y36_clean.m", RUNNER_CHANGES + (CLEAN,))}
 
 
 def renamed(text):
@@ -168,6 +177,8 @@ def pair_gate(v1452_text):
 WF_RENAME = (("v1452-dim2-window", "yale36-ci-record"),) + RENAME
 R12 = ", ".join(str(i) for i in range(1, 13))
 WF_CHANGES = (
+    ("      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath\n",
+     "      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile or probe, and only the pinned Yale folders added to the path\n"),
     ('name: "MATLAB R2026b Y36 dim2 window probe, sum and mean along dimension 2 and 3 over the open window (N 16+, 1,026 to 1,364 terms), record only, one thread, effective MKL gate B"',
      'name: "MATLAB R2026b Yale36 disclosed-input reference run, the six original Yale entry points on the six public pack scenarios, record only, one thread, effective MKL gate B"'),
     ("  CPM_Y36_MODE: probe\n",
@@ -280,8 +291,8 @@ class SuiteTest(unittest.TestCase):
             self.assertTrue(filecmp.cmp(HERE / name, V1444 / name, shallow=False), name)
 
     def test_runners_are_v1452s_after_the_declared_changes(self):
-        for old, new in RUNNERS.items():
-            self.assertEqual(apply(renamed((V1452 / old).read_text(encoding="utf-8")), RUNNER_CHANGES),
+        for old, (new, changes) in RUNNERS.items():
+            self.assertEqual(apply(renamed((V1452 / old).read_text(encoding="utf-8")), changes),
                              (HERE / new).read_text(encoding="utf-8"), new)
             self.assertNotRegex((HERE / new).read_text(), r"1452|dim2|DIM2")
 
@@ -289,9 +300,15 @@ class SuiteTest(unittest.TestCase):
         want = apply(renamed((V1452 / "run_v1452.m").read_text()), RUNNER_CHANGES)
         self.assertNotEqual(want.replace("expected=36;", "expected=35;", 1), (HERE / "run_y36.m").read_text())
         self.assertNotEqual(want.replace("warning('on','verbose');", "", 1), (HERE / "run_y36.m").read_text())
+        # The clean header: V1452's wording ("no ... addpath") is refused, and the clean runner adds no probe folder.
+        clean = (HERE / "run_y36_clean.m").read_text()
+        self.assertNotEqual(apply(renamed((V1452 / "run_v1452_clean.m").read_text()), RUNNER_CHANGES), clean)
+        self.assertNotIn("probe or\n% addpath", clean)
+        self.assertEqual(re.findall(r"^addpath\(.*$", clean, re.M),
+                         [ln for ln in YALE[1].split("\n") if ln.startswith("addpath(")])
 
     def test_the_runners_count_the_cases(self):
-        for name in RUNNERS.values():
+        for name, _ in RUNNERS.values():
             text = (HERE / name).read_text()
             self.assertEqual(re.findall(r"expected=(\d+);", text), [str(len(SCENARIOS) * len(PROFILES))], name)
             self.assertIn("prov=struct('classification',['YALE36_CI_',upper(mode)]", text)
@@ -321,8 +338,9 @@ class SuiteTest(unittest.TestCase):
         for digest, name in pins:
             scenario, _, rest = name.partition("-")
             self.assertEqual(digest, sha256(PACK / scenario / rest), name)
-        holdout = {sha256(p) for p in (ONLINE / "fixtures").rglob("*.mat")} if (ONLINE / "fixtures").is_dir() else set()
-        self.assertFalse(holdout & {d for d, _ in pins}, "a holdout input is pinned")
+        # The holdout fixtures/ is never opened, not even to hash it: every pin is checked against pack_fixtures/.
+        self.assertEqual(PACK, ONLINE / "pack_fixtures")
+        self.assertFalse(any("fixtures" in name.replace("pack_fixtures", "") for _, name in pins))
 
     def test_pair_gate_is_v1452s_plus_the_declared_lines(self):
         self.assertEqual(pair_gate((V1452 / "pair_gate.py").read_text()), (HERE / "pair_gate.py").read_text())

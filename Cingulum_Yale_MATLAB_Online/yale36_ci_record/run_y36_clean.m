@@ -1,6 +1,7 @@
 function run_y36_clean()
-% The clean run (Sam, 30 Nov 2026): run_y36.m of the registered suite, with no warm-up, MEX compile, probe or
-% addpath. The README lists each difference. Current MKL_NUM_THREADS is recorded only (MATLAB clears it).
+% The clean run (Sam, 30 Nov 2026): run_y36.m of the registered suite, with no warm-up, MEX compile or probe. It
+% adds only the pinned Yale source folders to the path, never the probe folder. The README lists each difference.
+% Current MKL_NUM_THREADS is recorded only (MATLAB clears it).
 % Yale36 disclosed-input reference run: the six original Yale entry points on the public pack inputs.
 assert(exist('OCTAVE_VERSION','builtin')==0);
 assert(strcmp(version,'26.2.0.3433840 (R2026b) Update 1'));

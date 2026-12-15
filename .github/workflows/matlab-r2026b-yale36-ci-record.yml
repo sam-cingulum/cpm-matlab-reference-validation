@@ -42,7 +42,7 @@ jobs:
           case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
           d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
           (cd "$d" && sha256sum -c --strict - <<'PINS'
-          d3f5c4cfbde6e60ae6faf32c4c74657c0ca4b5f9b2d3e8fb402ef17630a70702  README.md
+          ea45f38a5b5ca116b410e24411e10f992b358b8a77ec9e03f6dffb1efd00ad73  README.md
           184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
           fe683caca67af23d5fe357f3a4e62dd635dd28ce3fe20a2152f35be4631a4b4c  capture_y36.m
           d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
@@ -54,8 +54,8 @@ jobs:
           e90b1090fa231cd3ff7eb9c20a40d8a00cfcad55c125c361bf5da9a24f9ea553  pair_gate.py
           9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
           9930d3001435475a64af934c329bfae69f998f06d90c24ffc23a539a0e3a7b37  run_y36.m
-          1762d3f7bb75a5343e4d6190582204ec401960d47441b80d5d4110a0ab46a6a2  run_y36_clean.m
-          bb913ed46eaa93781bef8899a7330ba788da83134208006358431f73bf769527  test_y36_kit.py
+          da9396cfce322a5e0f9a8652f1e257f2829dd9a0015d327ff5d8f590c8a90063  run_y36_clean.m
+          9c85f1bcebb590268acf0fd1cfda6f88ed8103b4611e81cc1e03ddbfc358479e  test_y36_kit.py
           fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
           c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
           9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
@@ -161,7 +161,7 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
           root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
           python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
-      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile, probe or addpath
+      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile or probe, and only the pinned Yale folders added to the path
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:

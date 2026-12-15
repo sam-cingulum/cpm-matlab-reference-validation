@@ -19,6 +19,15 @@ and scoring that holdout is a separate ruling. This kit never reads `fixtures/`.
 miss the engine, the private record PR stays a draft until an engine fix makes it green; the recorded words are
 never changed to fit (D4).
 
+**Clean run and probed run.** Each job starts MATLAB twice and each run makes two repetitions. The clean run
+(`run_y36_clean.m`) has no warm-up, MEX compile or probe. It adds only the three pinned Yale source folders
+(`upstream/yale-cpm/matlab/func`, `upstream/yale-cpm/matlab/misc`, `upstream/yale-ohbm`) to the path, never the
+probe folder, and writes to `out_clean/` through `clean_entry.m`. The probed run (`run_y36.m`) adds the same Yale
+folders, runs `effective_warmup.m`, compiles `mkl_probe.c` and `wrapper_target.c` into a temporary probe folder,
+adds that folder to the path, and calls both probes before and after the cases; it writes to `out/` through
+`capture_entry.m` and also records the effective MKL provider. `pair_gate.py` requires the two runs' results to
+be the same bytes.
+
 **CPU guard, draws and installed products:** as V1452. Exact model strings `AMD EPYC 7763 64-Core Processor` or
 `AMD EPYC 9V45 96-Core Processor`. 1 shard × 2 OS × 12 replicas (D6), no fill rule, attempt 1 only, never rerun.
 `Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox`.
@@ -71,7 +80,8 @@ Rename, applied in order: `CPM_V1452_MODE` → `CPM_Y36_MODE`, `V1452_DIM2_WINDO
   `wrapper_target.c`, `wrapper_target.py`.
 - `run_y36.m` / `run_y36_clean.m`: V1452's runners after the rename, with five declared changes: the purpose line,
   the Yale source checks, the MathWorks function list, the yale36 warning policy (all on, verbose, no backtrace) and
-  the count (36, mode `record`).
+  the count (36, mode `record`). `run_y36_clean.m` has a sixth: its header no longer says the clean run has no
+  addpath, because it adds the pinned Yale folders (see "Clean run and probed run").
 - `capture_y36.m`: new; its two subfunctions are the yale36 driver's.
 - `pair_gate.py`: V1452's, plus the `y36` suite (36 cases, mode `record`), the per-case evidence check,
   `CPM_Y36_MODE` in the recorded environment, and check_provenance's `YALE36_CI_<MODE>` branch, placed first.
