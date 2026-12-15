@@ -275,10 +275,176 @@ class SuiteTest(unittest.TestCase):
         import difflib
         ops = [op for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
         replaced = [(a[i1:i2], b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "insert"]
-        self.assertEqual(len(replaced), 1)
+        self.assertEqual(len(replaced), 2)
         (was,), (now,) = replaced[0]
         self.assertEqual(now, was.replace('"CPM_V1444_MODE", ', '"CPM_V1444_MODE", "CPM_V1447_MODE", '))
         self.assertNotEqual(now, was)
+        # V1447 smoke run 49450187081: check_provenance had no V1447 branch, so every approved job was refused
+        # ('NoneType' object has no attribute 'upper'). The one other change puts V1447's branch first.
+        (was,), now = replaced[1]
+        self.assertEqual(was, '    if environment.get("CPM_V1444_MODE"):')
+        self.assertEqual(now, ['    if environment.get("CPM_V1447_MODE"):',
+                               '        expected["classification"] = "V1447_DIM2_PROBE_" + environment["CPM_V1447_MODE"].upper()',
+                               '    elif environment.get("CPM_V1444_MODE"):'])
+
+    def test_pair_gate_accepts_v1447_provenance(self):
+        """check_provenance on fabricated V1447 provenance: the classification run_v1447*.m write is accepted,
+        any other suite's is refused (the smoke-run-49450187081 defect)."""
+        import tempfile
+        pg = load(HERE / "pair_gate.py", "v1447_pair_gate_provenance")
+        for runner in ("run_v1447.m", "run_v1447_clean.m"):
+            self.assertIn("prov=struct('classification',['V1447_DIM2_PROBE_',upper(mode)]", (HERE / runner).read_text())
+        lscpu = "Model name: AMD EPYC 7763 64-Core Processor\nCPU MHz: 2445.4\n"
+        for mode, cases in (("smoke", 29), ("probe", 417)):
+            env = {key: None for key in pg.ENVIRONMENT}
+            env.update(GITHUB_RUN_ID="7", GITHUB_SHA="c0ffee", GITHUB_RUN_ATTEMPT="1", CPM_V1447_MODE=mode)
+            record = {"environment": env, "job_os": "ubuntu-24.04", "cpu": pg.stable_cpu(lscpu)}
+            clean = {key: "same" for key in pg.PROVENANCE}
+            clean.update(release=pg.RELEASE, cases=cases, initial_threads=1, final_threads=1, run_id="7",
+                         public_commit="c0ffee", run_attempt="1", job_os="ubuntu-24.04", V12="SEALED", lscpu=lscpu,
+                         classification="V1447_DIM2_PROBE_" + mode.upper())
+            for wrong in (None, "V1444_SUM89K_" + mode.upper(), "V1433_DIRECT_CPM_CV_" + mode.upper()):
+                prov = dict(clean, classification=wrong or clean["classification"])
+                with tempfile.TemporaryDirectory() as tmp:
+                    suite = pathlib.Path(tmp)
+                    for folder, value in (("out_clean", prov), ("out", dict(prov, **{k: 1 for k in pg.PROBED_PROVENANCE}))):
+                        (suite / folder).mkdir()
+                        (suite / folder / "provenance.json").write_text(json.dumps(value))
+                    if wrong is None:
+                        pg.check_provenance(suite, {"cases": cases}, record)
+                    else:
+                        with self.assertRaises(pg.ve.GateError):
+                            pg.check_provenance(suite, {"cases": cases}, record)
+
+    def test_finish_end_to_end_on_a_fabricated_run(self):
+        """Lead m1a277a7b3489c4e: real data must not be the first thing to drive `finish`. The workflow's four gate
+        steps, run on a fabricated V1447 job in both modes: begin-clean and begin-probed in process (only `lscpu`
+        is stubbed, as the runner's CPU is not this machine's), then reopen and finish as the workflow runs them
+        (`python3 -I pair_gate.py ...`). The seal is real: begin-probed seals out_clean/ and reopen restores it.
+        The MATLAB outputs are synthetic, one word per returned case, in the formats of smoke run 49450187081.
+        finish must print PAIR_MATCH NO_OBSERVED_WORD_EFFECT; after it, a word changed in both probed
+        repetitions must be refused as WORD_EFFECT_OBSERVED."""
+        import shutil
+        import struct
+        import subprocess
+        from unittest import mock
+        lscpu = ("Architecture:   x86_64\nCPU(s):   4\nVendor ID:   AuthenticAMD\n"
+                 "Model name:   AMD EPYC 7763 64-Core Processor\nCPU MHz:   2445.405\n")
+        flags = ["-I", "-B"] + ["-O"] * sys.flags.optimize
+
+        def fake_run(argv, **kw):
+            self.assertEqual(argv, ["lscpu"])
+            return subprocess.CompletedProcess(argv, 0, stdout=lscpu, stderr="")
+
+        def gate(suite, *args):
+            return subprocess.run([sys.executable, *flags, "pair_gate.py", *map(str, args)], cwd=suite,
+                                  capture_output=True, text=True)
+
+        def receipt(role, pid, start):
+            census = [["flag", f, "1" if f in ("-singleCompThread", "-batch") else "0"] for f in pg.ve.CENSUS_FLAGS]
+            seen = "1" if role == "probed" else "0"
+            rows = [["receipt", "v1"], ["role", role],
+                    ["stat", f"{pid} (MATLAB) S " + " ".join(["0"] * 18 + [str(start)] + ["0"] * 5)],
+                    ["release", pg.RELEASE], ["cmdline", "OK"], ["argc", "9"], *census, ["other", "6"],
+                    ["probe_dirs", seen], ["probe_on_path", seen], ["loaded_m", "run_v1447_clean" if role == "clean"
+                    else "run_v1447"], ["loaded_m", "capture_v1447"]]
+            if role == "probed":
+                rows += [["loaded_m", "effective_warmup"], ["loaded_mex", "mkl_probe"], ["mapped_mex", "mkl_probe.mexa64"]]
+            return "".join("\t".join(r) + "\n" for r in rows + [["receipt_end"]])
+
+        def provenance(mode, cases, probed):
+            value = {key: "synthetic" for key in pg.PROVENANCE}
+            value.update(classification="V1447_DIM2_PROBE_" + mode.upper(), V12="SEALED", release=pg.RELEASE,
+                         cases=cases, initial_threads=1, final_threads=1, run_id="7", public_commit="c0ffee",
+                         run_attempt="1", job_os="ubuntu-24.04", lscpu=lscpu.replace("2445.405", "3243.1"))
+            if probed:
+                value.update({key: "synthetic" for key in pg.PROBED_PROVENANCE})
+            return json.dumps(value)
+
+        def results(folder, listed):
+            status = ["case\tstatus\terror_id_hex\terror_text_hex\twarning_id_hex\twarning_text_hex\tconsole_hex"]
+            fields, words = ["case,field,rows,columns,class,word_bytes"], b""
+            for c in listed:
+                if c["id"] == 2:       # one error row, as a failed call would leave it: no field, no word
+                    status.append("2\terror\t%s\t%s\t-\t-\t-" % (b"v1447:x".hex(), b"synthetic".hex()))
+                    continue
+                status.append("%d\treturned\t-\t-\t-\t-\t-" % c["id"])
+                fields.append("%d,record_only,1,1,double,8" % c["id"])
+                words += struct.pack("<d", c["id"] / 7)
+            for rep in (1, 2):
+                (folder / f"status_{rep}.tsv").write_text("\n".join(status) + "\n")
+                (folder / f"fields_{rep}.csv").write_text("\n".join(fields) + "\n")
+                (folder / f"words_{rep}.bin").write_bytes(words)
+
+        def ticks(record_path):
+            record = json.loads(record_path.read_text())
+            return int(float(record["uptime"]) * record["clock_ticks"])
+
+        pg = load(HERE / "pair_gate.py", "v1447_pair_gate_finish")
+        for mode in ("smoke", "probe"):
+            listed = gen.cases(mode)
+            env = {"CPM_V1447_MODE": mode, "GITHUB_RUN_ID": "7", "GITHUB_SHA": "c0ffee", "GITHUB_RUN_ATTEMPT": "1"}
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env):
+                tmp = pathlib.Path(tmp)
+                suite, root, sealed = tmp / "suite", tmp / "matlab", tmp / "sealed"
+                suite.mkdir()
+                for name in SUITE_FILES:
+                    shutil.copyfile(HERE / name, suite / name)
+                (suite / "input").mkdir()
+                (suite / "input" / "cases.json").write_text(json.dumps(listed))
+                (root / "bin" / "glnxa64").mkdir(parents=True)
+                for name in ("mkl.so", "libmwmathspec.so"):
+                    (root / "bin" / "glnxa64" / name).write_bytes(name.encode())
+                out = suite / "out"
+                out.mkdir()
+                job = "Genuine original GitHub run=7\nJob OS=ubuntu-24.04\n" + lscpu
+                (out / "original_cpu.txt").write_text(job)
+                (out / "input_sha256.txt").write_text("synthetic\n")
+                (out / "wrapper-static.txt").write_text("")
+                with mock.patch.object(pg.subprocess, "run", fake_run):
+                    pg.begin_clean(suite, root, "ubuntu-24.04", "1")
+                    clean = suite / "out_clean"
+                    with (clean / "original_cpu.txt").open("a") as f:
+                        f.write("MATLAB initial MKL_NUM_THREADS=1\nMATLAB current MKL_NUM_THREADS=\n"
+                                "MATLAB initial OMP_NUM_THREADS=1\nMATLAB current OMP_NUM_THREADS=1\n"
+                                "MATLAB initial MKL_CBWR=COMPATIBLE\nMATLAB current MKL_CBWR=COMPATIBLE\n"
+                                "MATLAB argv -singleCompThread count=1\nMATLAB entry maxNumCompThreads=1\n")
+                    (clean / "provenance.json").write_text(provenance(mode, len(listed), False))
+                    (clean / "run_receipt.tsv").write_text(receipt("clean", 101, ticks(suite / "out_pair" / "clean_begin.json")))
+                    results(clean, listed)
+                    pg.begin_probed(suite, root, "ubuntu-24.04", "1", sealed)
+                self.assertFalse(clean.exists())
+                self.assertEqual(os.stat(sealed).st_mode & 0o777, 0)
+                with (out / "original_cpu.txt").open("a") as f:
+                    f.write("MATLAB entry maxNumCompThreads=1\n")
+                (out / "provenance.json").write_text(provenance(mode, len(listed), True))
+                (out / "run_receipt.tsv").write_text(receipt("probed", 202, ticks(suite / "out_pair" / "probed_begin.json")))
+                results(out, listed)
+                for name in pg.PROBED_FILES:
+                    if not (out / name).exists():
+                        (out / name).write_text("" if name in pg.MAY_BE_EMPTY else "synthetic\n")
+                warm = struct.pack("<%dd" % pg.ve.WARMUP_WORDS, *range(pg.ve.WARMUP_WORDS))
+                (out / "warmup_before.bin").write_bytes(warm)
+                (out / "warmup_after.bin").write_bytes(warm)
+                done = gate(suite, "reopen", suite, sealed)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual((suite / "out_pair" / "seal.txt").read_text(), "SEALED\n")
+                done = gate(suite, "finish", ".")
+                self.assertEqual((done.returncode, done.stdout, done.stderr),
+                                 (0, "PAIR_MATCH NO_OBSERVED_WORD_EFFECT\n", ""), mode)
+                self.assertEqual((out / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+                receipt_json = json.loads((suite / "out_pair" / "clean_receipt.json").read_text())
+                self.assertEqual((receipt_json["cases"], receipt_json["cpu_model"]),
+                                 (len(listed), "AMD EPYC 7763 64-Core Processor"))
+                # The same tree with one probed word changed in both repetitions: refused, and no verdict left.
+                for rep in (1, 2):
+                    data = bytearray((out / f"words_{rep}.bin").read_bytes())
+                    data[0] ^= 1
+                    (out / f"words_{rep}.bin").write_bytes(bytes(data))
+                done = gate(suite, "finish", ".")
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("PAIR_REFUSED: WORD_EFFECT_OBSERVED: words_1.bin differs", done.stderr)
+                self.assertFalse((out / "side_effects.txt").exists())
 
     def test_runners_are_v1444s_with_the_listed_changes(self):
         for v1444, v1447 in (("run_v1444.m", "run_v1447.m"), ("run_v1444_clean.m", "run_v1447_clean.m")):
@@ -296,6 +462,31 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(re.findall(r"put\(files,n,'(\w+)'", text), ["record_only"])
         self.assertIn("typecast(uint64(0x8000000000000000),'double')", text)
 
+
+    def test_vmhwm_reaches_the_job_log_only(self):
+        """Lead m1a277a7b3489c4e: VmHWM is appended to the per-case job-log line and reaches no record file. Every
+        write to a file handle is one of the six of 529cf092 (three opens, two headers, status, words, fields),
+        unchanged; vmhwm() opens /proc/self/status read-only and is called only from the stdout fprintf."""
+        text = (HERE / "capture_v1447.m").read_text()
+        code = [ln for ln in text.split("\n") if not ln.lstrip().startswith("%")]
+        writes = [ln.strip() for ln in code if re.search(r"\b(fwrite|fprintf\(files|fopen\(fullfile\(out)", ln)]
+        self.assertEqual(writes, [
+            "files=[fopen(fullfile(out,sprintf('words_%d.bin',rep)),'w','ieee-le'), ...",
+            "fopen(fullfile(out,sprintf('fields_%d.csv',rep)),'w'), ...",
+            "fopen(fullfile(out,sprintf('status_%d.tsv',rep)),'w')];",
+            "fprintf(files(2),'case,field,rows,columns,class,word_bytes\\n');",
+            "fprintf(files(3),'case\\tstatus\\terror_id_hex\\terror_text_hex\\twarning_id_hex\\twarning_text_hex\\tconsole_hex\\n');",
+            "fprintf(files(3),'%d\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n',n,state,hextext(eid),hextext(emsg),hextext(wid),hextext(wmsg),hextext(console));",
+            "fwrite(files(1),typecast(v(:),'uint64'),'uint64');",
+            "fprintf(files(2),'%d,%s,%d,%d,double,8\\n',n,name,size(v,1),size(v,2));"])
+        others = [m.group(0) for ln in code if "fopen(fullfile(out" not in ln for m in [re.search(r"fopen\(.*?\);", ln)] if m]
+        self.assertEqual(others, ["fopen(fullfile(input,['p_',d{1},'.bin']),'r','ieee-le');", "fopen('/proc/self/status','r');"])
+        self.assertEqual([ln.strip() for ln in code if "vmhwm()" in ln and not ln.startswith("function")],
+                         ["fprintf('V1447 rep %d case %d %s %s: build %.2f s, total %.2f s, VmHWM %s\\n',"
+                          "rep,n,q.op,q.family,t1,toc(t0),vmhwm());"])
+        body = text.split("function s=vmhwm()\n")[1].split("\nend\n")[0]
+        self.assertNotIn("files", body)
+        self.assertEqual(re.findall(r"\b(fwrite|fprintf)\b", body), [])
 
 class WorkflowTest(unittest.TestCase):
     """Lead condition (b): V1444's pair, changed only in folder, suite, generator, pins and counts."""

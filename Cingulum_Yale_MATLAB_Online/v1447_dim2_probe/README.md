@@ -61,7 +61,8 @@ C (part A) = {380, 1,023, 1,024, 1,025, 2,047, 2,048, 2,049, 4,096, 35,778, 71,6
 mod-4 −0 positions, so every op and every −0 branch the probe uses is reached). It also carries **the probe's
 two largest arrays** (1,200 × 143,641 `sum(X,2)` and 379 × 379 × 1,025 `sum(X,3)`), so it measures peak memory and
 the slowest builds. Its purpose is to check the harness, the counts and the time. `capture_v1447.m` prints each
-case's build and call time to the job log (not to the record). If one repetition of the probe would exceed 6
+case's build and call time, and MATLAB's peak resident memory so far (VmHWM from /proc/self/status), to the job
+log (not to the record; `test_vmhwm_reaches_the_job_log_only`). If one repetition of the probe would exceed 6
 minutes, the first to go are the 379 × 379 × 1,025 `sum(X,3)` case (id 411), then the 14 fz 1,200-row `sum(X,2)`
 cases (ids 85–98, every part A length). The an and cx rows stop at 379 rows, so none of them is 1,200 rows. Any such
 drop is a kit change, reviewed by the lead before the probe is dispatched (lead ruling 3).

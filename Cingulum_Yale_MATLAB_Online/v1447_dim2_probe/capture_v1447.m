@@ -7,7 +7,8 @@ function n=capture_v1447(input,out,rep)
 % layout: words_<rep>.bin (the binary64 words of the result, column-major), fields_<rep>.csv
 % (case,field,rows,columns,class,word_bytes; the field is always `record_only`: V1447 scores nothing) and
 % status_<rep>.tsv (case, returned|error, error id/text, lastwarn id/text, console, all UTF-8 hex or '-').
-% Each case's build and call time is printed to the job log only. No forecast is read.
+% Each case's build and call time, and the process's peak resident set so far (VmHWM from /proc/self/status,
+% lead m1a277a7b3489c4e), are printed to the job log only; neither reaches a record file. No forecast is read.
 files=[fopen(fullfile(out,sprintf('words_%d.bin',rep)),'w','ieee-le'), ...
     fopen(fullfile(out,sprintf('fields_%d.csv',rep)),'w'), ...
     fopen(fullfile(out,sprintf('status_%d.tsv',rep)),'w')];
@@ -39,7 +40,7 @@ for j=1:numel(cs)
         assert(numel(vals{1})==q.words,'case %d returned %d words, not %d',n,numel(vals{1}),q.words);
         put(files,n,'record_only',vals{1});
     end
-    fprintf('V1447 rep %d case %d %s %s: build %.2f s, total %.2f s\n',rep,n,q.op,q.family,t1,toc(t0));
+    fprintf('V1447 rep %d case %d %s %s: build %.2f s, total %.2f s, VmHWM %s\n',rep,n,q.op,q.family,t1,toc(t0),vmhwm());
     clear X vals
 end
 for f=files; fclose(f); end
@@ -103,6 +104,16 @@ function put(files,n,name,v)
 assert(isa(v,'double') && isreal(v) && ~issparse(v), 'case %d field %s is not a real full double', n, name);
 fwrite(files(1),typecast(v(:),'uint64'),'uint64');
 fprintf(files(2),'%d,%s,%d,%d,double,8\n',n,name,size(v,1),size(v,2));
+end
+
+function s=vmhwm()
+% The VmHWM line of /proc/self/status (e.g. '5612340 kB'), for the job log only; '?' if it cannot be read.
+s='?';
+f=fopen('/proc/self/status','r');
+if f<0; return; end
+t=fread(f,Inf,'*char')'; fclose(f);
+m=regexp(t,'VmHWM:\s*(\d+ kB)','tokens','once');
+if ~isempty(m); s=m{1}; end
 end
 
 function h=hextext(s)
