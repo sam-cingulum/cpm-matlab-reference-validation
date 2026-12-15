@@ -1,0 +1,236 @@
+name: "MATLAB R2026b Yale36 disclosed-input reference run, the six original Yale entry points on the six public pack scenarios, record only, one thread, effective MKL gate B"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  # The job label only: the gate judges the effective mode MKL reports in process (AUTO), not this label.
+  MKL_CBWR: COMPATIBLE
+  # Backend rule, ruled by Sam 30 Nov 2026: each BLAS/LAPACK wrapper entry point must be proven to reach the
+  # qualified provider by wrapper_target.py (fails closed without a reviewed proof; verify_effective.py).
+  CPM_BACKEND_RULE: WRAPPER_TO_PROVIDER
+  CPM_Y36_MODE: record
+  # The original Yale sources: run_yale36_original_only.m's pins.
+  YALE_CPM_COMMIT: b903f83b476b745417b1f062f6777f5ffe118f1a
+  YALE_OHBM_COMMIT: 708999b8bb27ae69722775c323da9f14ef6732c7
+jobs:
+  original-only:
+    strategy:
+      fail-fast: false
+      # A hosted runner's CPU cannot be chosen: a job on an unapproved CPU refuses before MATLAB. Replicas
+      # give every OS a chance at an approved CPU; the private scorer takes the lowest-numbered replica per OS
+      # and CPU model, whatever its outcome (README); rerunning is never done.
+      max-parallel: 12
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        # Design a-a539ed815ecd D6 (lead ruling m1a279085f042ccf): 12 draws per OS, one shard.
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    runs-on: ${{ matrix.os }}
+    env:
+      CPM_MATRIX_OS: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Refuse an undecided backend rule and pin every suite file
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          (cd "$d" && sha256sum -c --strict - <<'PINS'
+          ea45f38a5b5ca116b410e24411e10f992b358b8a77ec9e03f6dffb1efd00ad73  README.md
+          184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
+          fe683caca67af23d5fe357f3a4e62dd635dd28ce3fe20a2152f35be4631a4b4c  capture_y36.m
+          d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
+          06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
+          3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
+          5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
+          814f364cd4b8ce67381b009459f91f59e35300f891af116cc20131592d2239fb  inputs.sha256
+          af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
+          e90b1090fa231cd3ff7eb9c20a40d8a00cfcad55c125c361bf5da9a24f9ea553  pair_gate.py
+          9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
+          9930d3001435475a64af934c329bfae69f998f06d90c24ffc23a539a0e3a7b37  run_y36.m
+          da9396cfce322a5e0f9a8652f1e257f2829dd9a0015d327ff5d8f590c8a90063  run_y36_clean.m
+          9c85f1bcebb590268acf0fd1cfda6f88ed8103b4611e81cc1e03ddbfc358479e  test_y36_kit.py
+          fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
+          c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
+          9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
+          2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
+          PINS
+          )
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 18
+      - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          mkdir -p "$d/out"
+          { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "CBWR label=$MKL_CBWR"; echo "Backend rule=$CPM_BACKEND_RULE"; echo "Original Yale CPM=$YALE_CPM_COMMIT"; echo "Original Yale OHBM=$YALE_OHBM_COMMIT"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum README.md capture_entry.m capture_y36.m check_effective_mkl.m clean_entry.m effective_warmup.m hash_loaded.py inputs.sha256 mkl_probe.c pair_gate.py run_receipt.m run_y36.m run_y36_clean.m test_y36_kit.py verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if ! printf '%s' "$model" | grep -Eqx 'AMD EPYC (7763 64-Core|9V45 96-Core) Processor'; then
+            echo "Y36 rejected unapproved CPU $model" >&2
+            exit 86
+          fi
+      - name: Copy the public pack inputs and verify their pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          mkdir -p "$d/input"
+          # pack_fixtures/<scenario>/<name>.mat -> input/<scenario>-<name>.mat (pair_gate.py hashes one flat folder).
+          for s in baseline clean severe_outlier rescaled reversed 47_subjects; do
+            for f in cohort covariates pca-targets; do
+              cp "Cingulum_Yale_MATLAB_Online/pack_fixtures/$s/$f.mat" "$d/input/$s-$f.mat"
+            done
+          done
+          (cd "$d/input" && sha256sum -c --strict ../inputs.sha256)
+          test "$(find "$d/input" -mindepth 1 | wc -l)" -eq 18
+          (cd "$d/input" && sha256sum -- *.mat) > "$d/out/input_sha256.txt"
+      - name: Check out the original Yale sources at their pinned commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          git clone --quiet https://github.com/YaleMRRC/CPM.git "$d/upstream/yale-cpm"
+          git clone --quiet https://github.com/YaleMRRC/CPM_OHBM.git "$d/upstream/yale-ohbm"
+          git -C "$d/upstream/yale-cpm" checkout --quiet --detach "$YALE_CPM_COMMIT"
+          git -C "$d/upstream/yale-ohbm" checkout --quiet --detach "$YALE_OHBM_COMMIT"
+          test "$(git -C "$d/upstream/yale-cpm" rev-parse HEAD)" = "$YALE_CPM_COMMIT"
+          test "$(git -C "$d/upstream/yale-ohbm" rev-parse HEAD)" = "$YALE_OHBM_COMMIT"
+          test -z "$(git -C "$d/upstream/yale-cpm" status --porcelain)"
+          test -z "$(git -C "$d/upstream/yale-ohbm" status --porcelain)"
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        with:
+          release: R2026bU1
+          products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
+      - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          # The one MKL build the rulings cover (inventory run 46253901459; probed in process by run 46316546091).
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          # MATLAB's own LAPACK and BLAS wrappers as shipped in R2026b Update 1 (inventory run 49362691526). Update 2
+          # keeps the mathspec and MKL files above but changes these two, so they are pinned before MATLAB starts.
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          test "${MKL_NUM_THREADS-}" = 1
+          test "${OMP_NUM_THREADS-}" = 1
+          test "${MKL_CBWR-}" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          {
+            sha256sum "$file" "$mkl" "$real_matlab"
+            printf 'Setup action bundle SHA=353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90\nRun action bundle SHA=6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491\nRun action helper SHA=9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd\n'
+            printf 'Workflow pre-action MKL_NUM_THREADS=%s\n' "${MKL_NUM_THREADS-}"
+            printf 'Workflow pre-action OMP_NUM_THREADS=%s\n' "${OMP_NUM_THREADS-}"
+            printf 'Workflow pre-action MKL_CBWR=%s\n' "${MKL_CBWR-}"
+          } >> "$d/out/original_cpu.txt"
+      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (record only)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          # readelf and objdump only, in a process of their own: nothing is loaded or run, no verdict reads the
+          # file, and the script always exits 0 (the same step as in step (b), run 46316546091).
+          bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
+      - name: Record the clean run's start, before any MATLAB run
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile or probe, and only the pinned Yale folders added to the path
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/yale36_ci_record'); run_y36_clean
+      - name: Seal the clean run and record the probed run's start
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Probed run, two original MATLAB repetitions with the warm-up and probes
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/yale36_ci_record'); run_y36
+      - name: Reopen the sealed clean run for the checks and the artifact
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/yale36_ci_record/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/yale36_ci_record/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          status=0
+          python3 -I "$d/hash_loaded.py" "$d/out" || status=$?
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/wrapper_target.py" "$d/out" "$root" || status=$?
+          python3 -I "$d/verify_effective.py" "$d/out" "$CPM_BACKEND_RULE" "$root"
+          test "$status" -eq 0
+      - name: Compare the clean and probed runs and write the manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Cingulum_Yale_MATLAB_Online/yale36_ci_record
+          # side_effects.txt is the last thing finish writes. This step runs only if every earlier step passed, and
+          # finish writes the file only if its own checks pass, so a refused job cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
+      - name: Preserve original evidence and rejected CPU diagnostic
+        if: always()
+        id: original_artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: yale36-ci-record-effective-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: |
+            Cingulum_Yale_MATLAB_Online/yale36_ci_record/out
+            Cingulum_Yale_MATLAB_Online/yale36_ci_record/out_clean
+            Cingulum_Yale_MATLAB_Online/yale36_ci_record/out_pair
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Bind uploaded artifact identity to the successful matrix job
+        if: success()
+        shell: bash
+        env:
+          CPM_ARTIFACT_ID: ${{ steps.original_artifact.outputs.artifact-id }}
+          CPM_ARTIFACT_DIGEST: ${{ steps.original_artifact.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$CPM_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CPM_ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf 'CPM custody artifact_id=%s digest=%s\n' "$CPM_ARTIFACT_ID" "$CPM_ARTIFACT_DIGEST"
