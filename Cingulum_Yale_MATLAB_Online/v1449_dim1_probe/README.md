@@ -10,12 +10,14 @@ rule it finds is tested blind on new seeds; none is adopted from this probe.
 
 **Why:** Kit A probe 49444448882 (disclosed) showed that MATLAB's `sum(train_data(pos_edge,:))` differs from four
 lanes on every column with more than 4,096 terms (90/90 train, 90/90 test; k 4,139 to 9,733, n 100 to 1,800) and
-equals it on every column with at most 4,070 (332/332). V1444's msum1, `sum(reshape(x,R,C),1)`, matched four lanes
-at (88,999, 2), (89,000, 2), (89,000, 7), (93,096, 7), (143,641, 29) and (179,700, 23)
-(`make_v1444p.py` MATRICES). Kit A's yale_main `nanmean(x(pmask>0,i))` (one k × 1 column) stayed four lanes up to
-k = 9,006. So n ≤ 29 never blocks, n ≥ 100 blocks from some k in 4,071..4,139, and the switch on n, if any, lies
-in 30..100. This probe locates the length threshold, the column-count switch and the outer combine across blocks,
-and records the gather and the exact call forms the routes use.
+equals it on every column with at most 4,070 (332/332). V1444's msum1, `sum(reshape(x,R,C),1)`, matched cpm-graph's
+`vector_sum` (four lanes below 89,000 terms, 4,096-term blocks from 89,000) at (88,999, 2), (89,000, 2), (89,000, 7),
+(93,096, 7), (143,641, 29) and (179,700, 23) (`make_v1444p.py` MATRICES; scored PASS). Kit A's yale_main
+`nanmean(x(pmask>0,i))` (one k × 1 column) stayed four lanes up to k = 9,006. So with n ≤ 29 the switch to blocks
+is at 89,000 terms, and with n ≥ 100 it is somewhere in 4,071..4,139. The switch may depend on the column count
+(somewhere in 30..100) or on the size k × n. This probe locates that switch and the length threshold, and how the
+partials of more than three blocks are combined. It also records the gather and the exact call forms the routes
+use. (An earlier reading, that n ≤ 29 never blocks, was wrong; lead ruling m1a277c4e59af847.)
 
 **CPU guard, draws and installed products:** as V1447. Exact model strings `AMD EPYC 7763 64-Core Processor` or
 `AMD EPYC 9V45 96-Core Processor`. 1 shard × 2 OS × 40 replicas, no fill rule, attempt 1 only, never rerun.
