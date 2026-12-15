@@ -9,7 +9,8 @@ Writes, into OUT_DIR (flat):
                 by indexing and `reshape` only (exact data movement), optionally with NaN planted by index
                 assignment at the listed runs; then one call (op). Fields:
                   id          1..N, the global case numbering MATLAB and the forecast both use
-                  family      vsum, vmean, msum1, msum2, msum2s (scored) or osum, omean, omean1, nanmean (record only)
+                  family      vsum, vmean, msum1 (scored) or msum2, msum2s, osum, omean, omean1, nanmean (record only;
+                              msum2/msum2s by lead ruling m1a2771710206276 after smoke 49427031572)
                   op          sum, mean, sum1, sum2, sum_omitnan, mean_omitnan, mean1_omitnan, nanmean
                   dist        the master: fz, an, hm, cx, nz, az
                   orient      col (x), row (x.'), mat (reshape(x, rows, cols)), mat_t (reshape(x, rows, cols).')
@@ -198,10 +199,10 @@ def cases(mode):
                 matrix("msum1", "sum1", dist, "mat", rows, cols, cols)
         for rows, cols in MATRICES:
             for dist in DISTS:
-                matrix("msum2", "sum2", dist, "mat_t", rows, cols, cols)
+                matrix("msum2", "sum2", dist, "mat_t", rows, cols, cols, "none", "record_only")
         for rows, cols in STRIDED:
             for dist in ("fz", "cx", "az"):
-                matrix("msum2s", "sum2", dist, "mat", rows, cols, rows)
+                matrix("msum2s", "sum2", dist, "mat", rows, cols, rows, "none", "record_only")
         # Record only (lead ruling m1a276d61f94caea item 2): unscored; pair_gate still requires clean == probed.
         ro = "record_only"
         for length in LENGTHS:
@@ -240,9 +241,9 @@ def cases(mode):
                 for orient in ("row", "col"):
                     vector("vmean", "mean", dist, orient, length)
         matrix("msum1", "sum1", "fz", "mat", 89000, 2, 2)
-        matrix("msum2", "sum2", "fz", "mat_t", 89000, 2, 2)
+        matrix("msum2", "sum2", "fz", "mat_t", 89000, 2, 2, "none", "record_only")
         for dist in ("fz", "az"):
-            matrix("msum2s", "sum2", dist, "mat", 2, 89000, 2)
+            matrix("msum2s", "sum2", dist, "mat", 2, 89000, 2, "none", "record_only")
         ro = "record_only"
         vector("osum", "sum_omitnan", "fz", "col", 89000, "none", ro)
         vector("osum", "sum_omitnan", "fz", "row", 89000, "none", ro)

@@ -35,9 +35,9 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/v1446_sum89k_threads
           (cd "$d" && sha256sum -c --strict - <<'PINS'
           a102df4ffe241178d9645be008413e3b95956505f78bdbe739d17b5946378db0  README.md
-          1f14b449a6a40e4e3156ca505e59af5cdfc63ff90e9e8f17ad4d6a669f300751  capture_v1446.m
-          72a66f4594d5ffc770e54b2c1b626f88d5f8aab0a6411e515ab542bd13da6be7  inputs.sha256
-          cf07412d5edf8728e42dac501ed4d3503ff190feb5fe41fe3eb09e95281dfc16  make_v1444p.py
+          cd0443d3948853e08f8e66ca548ae4dbcc3150deeca1742e233f302bb31cd391  capture_v1446.m
+          9edb94b83cb18a51ebf836c43c13c86a3423fd6151d6a21eb4ea191d60fad0a9  inputs.sha256
+          56b80fd630a1ed26978aaf1aaab022e94d7fb5d365ff2666c41e9fe01c364fb0  make_v1444p.py
           76ba0f823a9c05f97b0e527f30bd5202470184ff5935866b5305971f4f638abd  run_v1446.m
           PINS
           )

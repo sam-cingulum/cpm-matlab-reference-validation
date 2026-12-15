@@ -46,21 +46,23 @@ Lengths: 88,999, 89,000, 89,001, 93,095, 93,096 and 89,253 as prefixes (each rul
 | `vsum` | `sum(x)`, row and column | scored | 144 (144) | 12 |
 | `vmean` | `mean(x)`, row and column; fz, an, cx, az | scored | 96 (96) | 8 |
 | `msum1` | `sum(reshape(x,R,C),1)`, R ≥ 88,999 rows | scored | 36 (420) | 1 |
-| `msum2` | `sum(reshape(x,R,C).',2)`, rows of ≥ 88,999 terms | scored | 36 (420) | 1 |
-| `msum2s` | `sum(reshape(x,C,R),2)`, strided rows | scored | 6 (27) | 2 |
+| `msum2` | `sum(reshape(x,R,C).',2)`, rows of ≥ 88,999 terms | **record only** | 36 (420) | 1 |
+| `msum2s` | `sum(reshape(x,C,R),2)`, strided rows | **record only** | 6 (27) | 2 |
 | `osum` | `sum(x,'omitnan')` | **record only** | 66 (66) | 5 |
 | `omean` | `mean(x,'omitnan')` | **record only** | 24 (24) | 2 |
 | `omean1` | `mean(reshape(x,R,C),1,'omitnan')` | **record only** | 4 (62) | 2 |
 | `nanmean` | `nanmean(x)`, vector and matrix | **record only** | 5 (34) | 2 |
 
-Scored: 318 cases, 1,107 words. **Record only** (lead ruling m1a276d61f94caea item 2): 99 cases, 186 words,
-NaN-free and NaN-planted. The planted patterns are `heavy` (singles at 1, 2, 44, 4,096, 4,097, 88,999, 89,000 and
+Scored: 276 cases, 660 words. **Record only**: 141 cases, 633 words: the 42 `msum2`/`msum2s` cases (447 words)
+and, by lead ruling m1a276d61f94caea item 2, 99 omitnan/nanmean cases (186 words), NaN-free and NaN-planted.
+`sum(X,2)` is record only since smoke 49427031572 (lead ruling m1a2771710206276): MATLAB's 2 × 89,000 row sums matched neither the serial rule (cpm-graph's PR8c `row_sum`, measured only to 379 columns) nor the 4,096-block rule; of 164 orderings tried, only 1,024-column blocks, serial inside and across, fit all 4 words (a hypothesis). **GAP: `sum(X,2)` with ≥ 2 rows and > 379 columns is unmeasured.**
+The planted patterns are `heavy` (singles at 1, 2, 44, 4,096, 4,097, 88,999, 89,000 and
 the end; one whole 4,096-block, elements 8,193–12,288; a 200-element run across the boundary of blocks 5 and 6),
 `light` (1, 4,097 and the end) and `all`. Record-only results are written under the field name `record_only`
 (scored ones under `words`); `pair_gate.py` checks every case's field name against its class in `cases.json` and
 requires clean == probed for both classes alike. **The scorer ignores `record_only`; those words are unscored.**
 
-The smoke (24 scored cases, 28 words; 11 record-only, 14 words) exercises every (op, orient, NaN pattern,
+The smoke (21 scored cases, 22 words; 14 record-only, 20 words) exercises every (op, orient, NaN pattern,
 class) combination the holdout uses, so the smoke run reaches every MATLAB branch the holdout will; the private
 `test_make_v1444p.py` refuses a generator whose smoke misses one.
 
@@ -84,5 +86,5 @@ The forecast for this battery comes from models, so on its own V1444 certifies c
 `column_sums` / `row_sum` rules and the independent re-implementation frozen beside them, **not** cpm-core. It
 covers the CPM engine only once the `finite_sum` fix PR (if Sam approves it) adds a guard that rebuilds V1444's
 `vsum`, `vmean` and `msum1` words from cpm-core's certified `finite_sum` path (and robustfit's `matlab_sum` where it
-applies) and matches the frozen V1444 digest. The `msum1` rows, `msum2` columns and the 1,025-block length are
+applies) and matches the frozen V1444 digest. The `msum1` rows and the 1,025-block length are
 extrapolations of measured rules; a miss there is a gap on record, reported as a STOP and never re-forecast.
