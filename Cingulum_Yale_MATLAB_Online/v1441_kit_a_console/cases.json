@@ -1,0 +1,1636 @@
+{
+ "schema": "cpm-scale-v1441-cases-v1",
+ "about": "Kit A (V1441): cpm_main, OHBM K-fold (plain and partial) and Yale OOP cpm/cross at 379 and 268 regions, 1,000-2,000 subjects. Synthetic only. Each case's route and arguments are what the Rust forecast passes to the cingulum-cpm CLI (cross_rcpm: run_oop, as #36 refuses that route) and what capture_v1441.m passes to the unchanged Yale function. Shards: A1 = both leave-one-out cases and 379 x 2,000 Kendall; A2 = the other 379 cases; A3 = the 268 cases and V1431's small cross shapes.",
+ "cohorts": [
+  {
+   "name": "c379n1000",
+   "regions": 379,
+   "subjects": 1000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379n1000",
+   "seeds": {
+    "holdout": 1441001,
+    "smoke": 1441101
+   }
+  },
+  {
+   "name": "c379n1200",
+   "regions": 379,
+   "subjects": 1200,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379n1200",
+   "seeds": {
+    "holdout": 1441002,
+    "smoke": 1441102
+   }
+  },
+  {
+   "name": "c379n2000",
+   "regions": 379,
+   "subjects": 2000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379n2000",
+   "seeds": {
+    "holdout": 1441003,
+    "smoke": 1441103
+   }
+  },
+  {
+   "name": "c379z1000",
+   "regions": 379,
+   "subjects": 1000,
+   "zero_parcels": 2,
+   "active_edges": 0,
+   "layout": "c379z1000",
+   "seeds": {
+    "holdout": 1441004,
+    "smoke": 1441104
+   }
+  },
+  {
+   "name": "c379tr",
+   "regions": 379,
+   "subjects": 1000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379tr",
+   "seeds": {
+    "holdout": 1441005,
+    "smoke": 1441105
+   }
+  },
+  {
+   "name": "c379te",
+   "regions": 379,
+   "subjects": 200,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379tr",
+   "seeds": {
+    "holdout": 1441006,
+    "smoke": 1441106
+   }
+  },
+  {
+   "name": "c379tr16",
+   "regions": 379,
+   "subjects": 1600,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379tr16",
+   "seeds": {
+    "holdout": 1441007,
+    "smoke": 1441107
+   }
+  },
+  {
+   "name": "c379te4",
+   "regions": 379,
+   "subjects": 400,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c379tr16",
+   "seeds": {
+    "holdout": 1441008,
+    "smoke": 1441108
+   }
+  },
+  {
+   "name": "c268n1000",
+   "regions": 268,
+   "subjects": 1000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c268n1000",
+   "seeds": {
+    "holdout": 1441009,
+    "smoke": 1441109
+   }
+  },
+  {
+   "name": "c268n1200",
+   "regions": 268,
+   "subjects": 1200,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c268n1200",
+   "seeds": {
+    "holdout": 1441010,
+    "smoke": 1441110
+   }
+  },
+  {
+   "name": "c268n2000",
+   "regions": 268,
+   "subjects": 2000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c268n2000",
+   "seeds": {
+    "holdout": 1441011,
+    "smoke": 1441111
+   }
+  },
+  {
+   "name": "c268z1000",
+   "regions": 268,
+   "subjects": 1000,
+   "zero_parcels": 2,
+   "active_edges": 0,
+   "layout": "c268z1000",
+   "seeds": {
+    "holdout": 1441012,
+    "smoke": 1441112
+   }
+  },
+  {
+   "name": "c268tr",
+   "regions": 268,
+   "subjects": 1000,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c268tr",
+   "seeds": {
+    "holdout": 1441013,
+    "smoke": 1441113
+   }
+  },
+  {
+   "name": "c268te",
+   "regions": 268,
+   "subjects": 200,
+   "zero_parcels": 0,
+   "active_edges": 0,
+   "layout": "c268tr",
+   "seeds": {
+    "holdout": 1441014,
+    "smoke": 1441114
+   }
+  },
+  {
+   "name": "s48tr",
+   "regions": 11,
+   "subjects": 48,
+   "zero_parcels": 0,
+   "active_edges": 49,
+   "layout": "s48tr",
+   "seeds": {
+    "holdout": 1441015,
+    "smoke": 1441115
+   }
+  },
+  {
+   "name": "s48te",
+   "regions": 11,
+   "subjects": 20,
+   "zero_parcels": 0,
+   "active_edges": 49,
+   "layout": "s48tr",
+   "seeds": {
+    "holdout": 1441016,
+    "smoke": 1441116
+   }
+  },
+  {
+   "name": "s52tr",
+   "regions": 11,
+   "subjects": 52,
+   "zero_parcels": 0,
+   "active_edges": 53,
+   "layout": "s52tr",
+   "seeds": {
+    "holdout": 1441017,
+    "smoke": 1441117
+   }
+  },
+  {
+   "name": "s52te",
+   "regions": 11,
+   "subjects": 20,
+   "zero_parcels": 0,
+   "active_edges": 53,
+   "layout": "s52tr",
+   "seeds": {
+    "holdout": 1441018,
+    "smoke": 1441118
+   }
+  },
+  {
+   "name": "s33tr",
+   "regions": 4,
+   "subjects": 33,
+   "zero_parcels": 0,
+   "active_edges": 5,
+   "layout": "s33tr",
+   "seeds": {
+    "holdout": 1441019,
+    "smoke": 1441119
+   }
+  },
+  {
+   "name": "s33te",
+   "regions": 4,
+   "subjects": 20,
+   "zero_parcels": 0,
+   "active_edges": 5,
+   "layout": "s33tr",
+   "seeds": {
+    "holdout": 1441020,
+    "smoke": 1441120
+   }
+  },
+  {
+   "name": "s24tr",
+   "regions": 4,
+   "subjects": 24,
+   "zero_parcels": 0,
+   "active_edges": 6,
+   "layout": "s24tr",
+   "seeds": {
+    "holdout": 1441021,
+    "smoke": 1441121
+   }
+  },
+  {
+   "name": "s24te",
+   "regions": 4,
+   "subjects": 20,
+   "zero_parcels": 0,
+   "active_edges": 6,
+   "layout": "s24tr",
+   "seeds": {
+    "holdout": 1441022,
+    "smoke": 1441122
+   }
+  },
+  {
+   "name": "s23tr",
+   "regions": 8,
+   "subjects": 23,
+   "zero_parcels": 0,
+   "active_edges": 24,
+   "layout": "s23tr",
+   "seeds": {
+    "holdout": 1441023,
+    "smoke": 1441123
+   }
+  },
+  {
+   "name": "s23te",
+   "regions": 8,
+   "subjects": 20,
+   "zero_parcels": 0,
+   "active_edges": 24,
+   "layout": "s23tr",
+   "seeds": {
+    "holdout": 1441024,
+    "smoke": 1441124
+   }
+  }
+ ],
+ "cases": [
+  {
+   "case": 1,
+   "shard": "A1",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "loo"
+   ],
+   "kfolds": 1000,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 2,
+   "shard": "A1",
+   "route": "ohbm",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 3,
+   "shard": "A1",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "loo"
+   ],
+   "kfolds": 1000,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 4,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 5,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 6,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 7,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_cont",
+   "tags": [],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 8,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_null",
+   "tags": [
+    "empty_set"
+   ],
+   "kfolds": 5,
+   "p": 1e-08,
+   "seed": 665
+  },
+  {
+   "case": 9,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1000",
+   "y": "y_one",
+   "tags": [
+    "one_edge"
+   ],
+   "kfolds": 5,
+   "p": 1e-08,
+   "seed": 1441
+  },
+  {
+   "case": 10,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 11,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 12,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 13,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 14,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_null",
+   "tags": [
+    "empty_set"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 1e-08,
+   "seed": 665
+  },
+  {
+   "case": 15,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_one",
+   "tags": [
+    "one_edge_error"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 1e-08,
+   "seed": 1441
+  },
+  {
+   "case": 16,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "uncovered_fold"
+   ],
+   "kfolds": 3,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 17,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age"
+   ]
+  },
+  {
+   "case": 18,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 1441,
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 19,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "near_collinear"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "motion",
+    "motion2"
+   ]
+  },
+  {
+   "case": 20,
+   "shard": "A2",
+   "route": "class",
+   "cohort": "c379n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "model": "cpm",
+   "kfolds": 2,
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 21,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 2,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 22,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 23,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 24,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 25,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 26,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_cont",
+   "tags": [
+    "default_type"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 27,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 28,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 29,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "uncovered_fold"
+   ],
+   "kfolds": 7,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 30,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441,
+   "covariates": [
+    "age",
+    "sex"
+   ]
+  },
+  {
+   "case": 31,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 32,
+   "shard": "A2",
+   "route": "class",
+   "cohort": "c379n1200",
+   "y": "y_cont",
+   "tags": [
+    "control"
+   ],
+   "model": "cpm",
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 1441,
+   "control": [
+    "age"
+   ]
+  },
+  {
+   "case": 33,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 34,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 35,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 36,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 37,
+   "shard": "A2",
+   "route": "partial",
+   "cohort": "c379n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "sex"
+   ]
+  },
+  {
+   "case": 38,
+   "shard": "A2",
+   "route": "yale_main",
+   "cohort": "c379z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 39,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 40,
+   "shard": "A2",
+   "route": "ohbm",
+   "cohort": "c379z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 41,
+   "shard": "A2",
+   "route": "cross",
+   "cohort": "c379tr",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "test": "c379te",
+   "model": "cpm",
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 42,
+   "shard": "A2",
+   "route": "cross_rcpm",
+   "cohort": "c379tr",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "alpha_1e-6"
+   ],
+   "test": "c379te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 43,
+   "shard": "A2",
+   "route": "cross_rcpm",
+   "cohort": "c379tr16",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6"
+   ],
+   "test": "c379te4",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 44,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 45,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 46,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 47,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_cont",
+   "tags": [],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 48,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_null",
+   "tags": [
+    "empty_set"
+   ],
+   "kfolds": 5,
+   "p": 1e-08,
+   "seed": 665
+  },
+  {
+   "case": 49,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1000",
+   "y": "y_one",
+   "tags": [
+    "one_edge"
+   ],
+   "kfolds": 5,
+   "p": 1e-08,
+   "seed": 1441
+  },
+  {
+   "case": 50,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 51,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 52,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 53,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 54,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_null",
+   "tags": [
+    "empty_set"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 1e-08,
+   "seed": 665
+  },
+  {
+   "case": 55,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_one",
+   "tags": [
+    "one_edge_error"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 1e-08,
+   "seed": 1441
+  },
+  {
+   "case": 56,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "uncovered_fold"
+   ],
+   "kfolds": 3,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 57,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age"
+   ]
+  },
+  {
+   "case": 58,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 1441,
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 59,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "near_collinear"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "motion",
+    "motion2"
+   ]
+  },
+  {
+   "case": 60,
+   "shard": "A3",
+   "route": "class",
+   "cohort": "c268n1000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "model": "cpm",
+   "kfolds": 2,
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 61,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 2,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 62,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 63,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 64,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 65,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.05,
+   "seed": 665
+  },
+  {
+   "case": 66,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_cont",
+   "tags": [
+    "default_type"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 67,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 68,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 69,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "uncovered_fold"
+   ],
+   "kfolds": 7,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 70,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441,
+   "covariates": [
+    "age",
+    "sex"
+   ]
+  },
+  {
+   "case": 71,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n1200",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 3,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "sex",
+    "motion"
+   ]
+  },
+  {
+   "case": 72,
+   "shard": "A3",
+   "route": "class",
+   "cohort": "c268n1200",
+   "y": "y_cont",
+   "tags": [
+    "control"
+   ],
+   "model": "cpm",
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 1441,
+   "control": [
+    "age"
+   ]
+  },
+  {
+   "case": 73,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 74,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "p": 0.05,
+   "seed": 1441
+  },
+  {
+   "case": 75,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 76,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 77,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "kendall"
+   ],
+   "kfolds": 10,
+   "iterations": 1,
+   "type": "Kendall",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 78,
+   "shard": "A3",
+   "route": "partial",
+   "cohort": "c268n2000",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665,
+   "covariates": [
+    "age",
+    "sex"
+   ]
+  },
+  {
+   "case": 79,
+   "shard": "A3",
+   "route": "yale_main",
+   "cohort": "c268z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges"
+   ],
+   "kfolds": 5,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 80,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Pearson",
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 81,
+   "shard": "A3",
+   "route": "ohbm",
+   "cohort": "c268z1000",
+   "y": "y_sig",
+   "tags": [
+    "constant_edges",
+    "spearman"
+   ],
+   "kfolds": 5,
+   "iterations": 1,
+   "type": "Spearman",
+   "p": 0.01,
+   "seed": 1441
+  },
+  {
+   "case": 82,
+   "shard": "A3",
+   "route": "cross",
+   "cohort": "c268tr",
+   "y": "y_sig",
+   "tags": [
+    "ties"
+   ],
+   "test": "c268te",
+   "model": "cpm",
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 83,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "c268tr",
+   "y": "y_sig",
+   "tags": [
+    "ties",
+    "alpha_1e-6"
+   ],
+   "test": "c268te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 0.01,
+   "seed": 665
+  },
+  {
+   "case": 84,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "s48tr",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6",
+    "v1431_shape_48x49"
+   ],
+   "test": "s48te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 1.0,
+   "seed": 665
+  },
+  {
+   "case": 85,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "s52tr",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6",
+    "v1431_shape_52x53"
+   ],
+   "test": "s52te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 1.0,
+   "seed": 665
+  },
+  {
+   "case": 86,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "s33tr",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6",
+    "v1431_shape_33x5"
+   ],
+   "test": "s33te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 1.0,
+   "seed": 665
+  },
+  {
+   "case": 87,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "s24tr",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6",
+    "v1431_shape_24x6"
+   ],
+   "test": "s24te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 1.0,
+   "seed": 665
+  },
+  {
+   "case": 88,
+   "shard": "A3",
+   "route": "cross_rcpm",
+   "cohort": "s23tr",
+   "y": "y_cont",
+   "tags": [
+    "alpha_1e-6",
+    "v1431_shape_23x24"
+   ],
+   "test": "s23te",
+   "model": "rcpm",
+   "kfolds": 2,
+   "p": 1.0,
+   "seed": 665
+  }
+ ]
+}
