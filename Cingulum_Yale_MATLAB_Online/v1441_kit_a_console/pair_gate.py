@@ -63,7 +63,8 @@ SUITES = {
               "fields_per_case": "many"},
     # Kit A amendment 1 (error-case console): the v1441 layout, shards A2 and A3 only, each running the 16 cases of
     # only.json (4 listed error cases and 28 controls in all); results as v1441's.
-    "v1441_console": {"cases": 0, "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
+    "v1441_console": {"cases": 0, "classification_prefix": "V1441_KIT_A_CONSOLE_",
+                      "results": ("words_{}.bin", "fields_{}.csv", "status_{}.tsv"),
                       "status": "case\tstatus\tkit_case\terror_stage\terror_id_hex\terror_text_hex\twarning_id_hex"
                                 "\twarning_text_hex\tconsole_hex\tevaluate_console_hex",
                       "fields_per_case": "many"},
@@ -349,8 +350,7 @@ def check_provenance(suite, config, record):
                 "run_id": environment["GITHUB_RUN_ID"], "public_commit": environment["GITHUB_SHA"],
                 "run_attempt": environment["GITHUB_RUN_ATTEMPT"], "job_os": record["job_os"]}
     if environment.get("CPM_V1441_MODE"):
-        console_suite = this_suite(suite)[0] == "v1441_console"
-        expected["classification"] = ("V1441_KIT_A_" + ("CONSOLE_" if console_suite else "")
+        expected["classification"] = (config.get("classification_prefix", "V1441_KIT_A_")
                                       + environment["CPM_V1441_MODE"].upper() + "_" + environment["CPM_V1441_SHARD"])
     elif "CPM_V1443_MODE" in environment and environment["CPM_V1443_MODE"]:
         expected["classification"] = "V1443_KIT_C_" + environment["CPM_V1443_MODE"].upper()
