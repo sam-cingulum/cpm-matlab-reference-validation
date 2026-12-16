@@ -14,7 +14,7 @@ env:
   CPM_V1453_MODE: holdout
   # The holdout seed, disclosed only after the freeze record is committed: the lead's disclosure commit sets it,
   # adds holdout.sha256 (the freeze record's inputs.sha256) and pins both here and in the smoke (README).
-  CPM_V1453_SEED: ""
+  CPM_V1453_SEED: "1799033936596317419"
 jobs:
   original-only:
     strategy:
@@ -50,6 +50,7 @@ jobs:
           06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
           3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
           5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
+          101fd7149c81e6097b111bdc3f6a09f4a9b863ea900e821739f247a9afb28851  holdout.sha256
           cfb419175af648ad60b958eb79a0a49a742b680887fe891ef516c838759baf14  make_dim23blind.py
           af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
           90908f00ba709e9fc5f8226328d925698b782c9c88f0705ea7ddc182d2015b94  pair_gate.py
@@ -64,7 +65,7 @@ jobs:
           2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
           PINS
           )
-          test "$(find "$d" -mindepth 1 | wc -l)" -eq 20
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 21
       - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
         shell: bash
         run: |
@@ -72,7 +73,7 @@ jobs:
           d=Cingulum_Yale_MATLAB_Online/v1453_dim23_firstblind
           mkdir -p "$d/out"
           { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "CBWR label=$MKL_CBWR"; echo "Backend rule=$CPM_BACKEND_RULE"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
-          (cd "$d" && sha256sum README.md SMOKE_SEED capture_entry.m capture_v1453.m check_effective_mkl.m clean_entry.m effective_warmup.m hash_loaded.py make_dim23blind.py mkl_probe.c pair_gate.py run_receipt.m run_v1453.m run_v1453_clean.m smoke.sha256 test_v1453_kit.py verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum README.md SMOKE_SEED capture_entry.m capture_v1453.m check_effective_mkl.m clean_entry.m effective_warmup.m hash_loaded.py holdout.sha256 make_dim23blind.py mkl_probe.c pair_gate.py run_receipt.m run_v1453.m run_v1453_clean.m smoke.sha256 test_v1453_kit.py verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
           model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
           if ! printf '%s' "$model" | grep -Eqx 'AMD EPYC (7763 64-Core|9V45 96-Core) Processor'; then
             echo "V1453 rejected unapproved CPU $model" >&2
