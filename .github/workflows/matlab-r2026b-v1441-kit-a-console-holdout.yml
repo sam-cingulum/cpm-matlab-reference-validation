@@ -1,0 +1,253 @@
+name: "MATLAB R2026b V1441 Kit A amendment 1 holdout (error-case console, shards A2 and A3), effective MKL gate B"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  # The job label only: the gate judges the effective mode MKL reports in process (AUTO), not this label.
+  MKL_CBWR: COMPATIBLE
+  # Backend rule, ruled by Sam 30 Nov 2026: each BLAS/LAPACK wrapper entry point must be proven to reach the
+  # qualified provider by wrapper_target.py (fails closed without a reviewed proof; verify_effective.py).
+  CPM_BACKEND_RULE: WRAPPER_TO_PROVIDER
+  CPM_V1441_MODE: holdout
+jobs:
+  original-only:
+    strategy:
+      fail-fast: false
+      # A hosted runner's CPU cannot be chosen: a job on an unapproved CPU refuses before MATLAB. Replicas
+      # give every OS a chance at an approved CPU; the private scorer takes the lowest-numbered replica per OS
+      # and CPU model, whatever its outcome (README); rerunning is never done.
+      max-parallel: 12
+      matrix:
+        shard: [A2, A3]
+        os: [ubuntu-22.04, ubuntu-24.04]
+        # Pre-registered in AMENDMENT_ERROR_CONSOLE.md (cingulum-cpm): 56 draws per OS per shard in one unconditional run, the same
+        # as the Kit A runs (lead ruling m1a27694ac300404); the selected draw per shard, OS and CPU model is the lowest-numbered.
+        replica: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56]
+    runs-on: ${{ matrix.os }}
+    env:
+      CPM_MATRIX_OS: ${{ matrix.os }}
+      CPM_V1441_SHARD: ${{ matrix.shard }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Refuse an undecided backend rule and pin every suite file
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CPM_BACKEND_RULE" in OWNS_ALL|WRAPPER_TO_PROVIDER) ;; *) echo "Backend rule $CPM_BACKEND_RULE is not decided" >&2; exit 85 ;; esac
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          (cd "$d" && sha256sum -c --strict - <<'PINS'
+          6cf14ec68d45c146be561a68457adb206028874b6eba931c3eb4dd44e416e454  README.md
+          184c7beaa93c8009e2b96b503a68f17832c2831c358b9aa977ee13dc2e5135e6  capture_entry.m
+          3bbc23dbeadd874aa7c692172629b5c11ca8cbf6684b9ec1211254554e9ef34d  capture_v1441_console.m
+          08ba97cc153b8120f913f8bf5f8a425245b44ade11c5d2f18a72960314a0115f  cases.json
+          d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m
+          06ecfbb9f42777f0a3bf083b9815221bfdc5c7c014e983fd2ddd19b496269907  clean_entry.m
+          3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m
+          5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py
+          03486415822b9e556509241a3f481a6fc3e35f079da8dbed793ba7e9b2e88f8b  kit_a_inputs.py
+          3800ab7b9037f7484d78d99341a8f6b58a9156e6aff0d97578c97d3487ac018b  manifests.sha256
+          af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c
+          f278cc60161d0cdc52db6258805cf681fe7ccb041432ea836225114b087e914c  only.json
+          9460613c9db44950fe32e9f5674ab82c8a714fa26031c7f439010df230983530  pair_gate.py
+          9bec25ac2f6c9d29d60088744b5bc26a26acec363878131621f9f6de321f44be  run_receipt.m
+          13bd802c2ca0d6e48f6f3a78259c542687c5dbbf9c5aa91ad21fa148e0a0e9e3  run_v1441_console.m
+          c03c22276fa0754be5f73cd026edbaa4c01461931aff42cb9eaf3e91f182cb9b  run_v1441_console_clean.m
+          a9abbe749622809089a87d7dc8886a43b0579e363388a4769a317712e628a9fb  upstream.sha256
+          fd0f6b4dfb178d12ca9f6c7ef405b230c3c5b119d5ffc443833f373276e86b1b  verify_effective.py
+          c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh
+          9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c
+          2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py
+          PINS
+          )
+          test "$(find "$d" -mindepth 1 | wc -l)" -eq 21
+      - name: Reject CPUs outside the approved AMD 7763 or 9V45 pool
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          mkdir -p "$d/out"
+          { echo "Genuine original GitHub run=$GITHUB_RUN_ID"; echo "Public source commit=$GITHUB_SHA"; echo "Public ref=$GITHUB_REF"; echo "Run attempt=$GITHUB_RUN_ATTEMPT"; echo "Job key=$GITHUB_JOB"; echo "Job OS=${{ matrix.os }}"; echo "Replica=${{ matrix.replica }}"; echo "Shard=${{ matrix.shard }}"; echo "CBWR label=$MKL_CBWR"; echo "Backend rule=$CPM_BACKEND_RULE"; lscpu; uname -a; } > "$d/out/original_cpu.txt"
+          (cd "$d" && sha256sum README.md capture_entry.m capture_v1441_console.m cases.json check_effective_mkl.m clean_entry.m effective_warmup.m hash_loaded.py kit_a_inputs.py manifests.sha256 mkl_probe.c only.json pair_gate.py run_receipt.m run_v1441_console.m run_v1441_console_clean.m upstream.sha256 verify_effective.py wrapper_static.sh wrapper_target.c wrapper_target.py) >> "$d/out/original_cpu.txt"
+          model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)"
+          if ! printf '%s' "$model" | grep -Eqx 'AMD EPYC (7763 64-Core|9V45 96-Core) Processor'; then
+            echo "V1441 rejected unapproved CPU $model" >&2
+            exit 86
+          fi
+      - name: Regenerate and verify immutable inputs (the shard's cohorts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python3 --version
+          python3 -I -B "$d/kit_a_inputs.py" binary "$d/cases.json" "$CPM_V1441_MODE" "$CPM_V1441_SHARD" "$d/input" "$d/only.json"
+          # Every manifest equals its committed pin; every data file equals its manifest's SHA-256.
+          (cd "$d/input" && for m in *.json; do printf '%s  %s/%s\n' "$(sha256sum "$m" | cut -d' ' -f1)" "$CPM_V1441_MODE" "$m"; done) > "$RUNNER_TEMP/manifests.got"
+          grep -Fxf "$RUNNER_TEMP/manifests.got" "$d/manifests.sha256" | wc -l > "$RUNNER_TEMP/manifests.matched"
+          test "$(cat "$RUNNER_TEMP/manifests.matched")" -eq "$(wc -l < "$RUNNER_TEMP/manifests.got")"
+          python3 -I - "$d/input" <<'PY'
+          import hashlib, json, pathlib, sys
+          d = pathlib.Path(sys.argv[1])
+          for m in sorted(d.glob("*.json")):
+              man = json.loads(m.read_text())
+              for f in man["files"].values():
+                  h = hashlib.sha256()
+                  with open(d / f["name"], "rb") as handle:
+                      for block in iter(lambda: handle.read(1 << 24), b""):
+                          h.update(block)
+                  assert h.hexdigest() == f["sha256"] and (d / f["name"]).stat().st_size == f["bytes"], f["name"]
+          print("every data file equals its manifest")
+          PY
+          (cd "$d/input" && sha256sum *) > "$d/out/input_sha256.txt"
+      - name: Fetch the exact reviewed original Yale and OHBM source, verify raw bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          for spec in yale:YaleMRRC/CPM:b903f83b476b745417b1f062f6777f5ffe118f1a ohbm:YaleMRRC/CPM_OHBM:708999b8bb27ae69722775c323da9f14ef6732c7; do
+            IFS=: read -r name repo commit <<< "$spec"
+            git init -q "$d/upstream/$name"
+            git -C "$d/upstream/$name" fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
+            test "$(git -C "$d/upstream/$name" rev-parse FETCH_HEAD)" = "$commit"
+            git -C "$d/upstream/$name" checkout -q --detach FETCH_HEAD
+            test -z "$(git -C "$d/upstream/$name" status --porcelain)"
+            printf '%s source revision=%s\n' "$name" "$commit" >> "$d/out/original_cpu.txt"
+          done
+          (cd "$d/upstream" && sha256sum -c --strict ../upstream.sha256)
+          test "$( (cd "$d/upstream" && find yale/matlab/func yale/matlab/misc yale/matlab/oop ohbm -name '*.m') | wc -l)" -eq 36
+          (cd "$d/upstream" && sha256sum -c ../upstream.sha256) >> "$d/out/original_cpu.txt"
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+        with:
+          release: R2026bU1
+          products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
+      - name: Enforce the genuine original binaries, the pinned MKL build and the action bundles, without a PATH shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          test -n "$file"
+          echo "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848  $file" | sha256sum -c -
+          # The one MKL build the rulings cover (inventory run 46253901459; probed in process by run 46316546091).
+          mkl="$(dirname "$file")/mkl.so"
+          test "$(stat -c %s "$mkl")" = 59532072
+          echo "afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04  $mkl" | sha256sum -c -
+          # MATLAB's own LAPACK and BLAS wrappers as shipped in R2026b Update 1 (inventory run 49362691526). Update 2
+          # keeps the mathspec and MKL files above but changes these two, so they are pinned before MATLAB starts.
+          echo "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120  $(dirname "$file")/libmwlapack.so" | sha256sum -c -
+          echo "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881  $(dirname "$file")/libmwblas.so" | sha256sum -c -
+          real_matlab="$(readlink -f "$(command -v matlab)")"
+          test -x "$real_matlab"
+          case "$real_matlab" in /opt/hostedtoolcache/MATLAB/*) ;; *) echo 'Unexpected MATLAB executable location' >&2; exit 87 ;; esac
+          actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions/matlab-actions"
+          setup_bundle="$actions_dir/setup-matlab/f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d/dist/setup/index.js"
+          run_bundle="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/index.js"
+          helper="$actions_dir/run-command/bfa857648f4895aa98a446fe41c85e0788421ed5/dist/bin/glnxa64/run-matlab-command"
+          printf '%s  %s\n' '353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90' "$setup_bundle" '6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491' "$run_bundle" '9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd' "$helper" | sha256sum -c -
+          test "${MKL_NUM_THREADS-}" = 1
+          test "${OMP_NUM_THREADS-}" = 1
+          test "${MKL_CBWR-}" = COMPATIBLE
+          test -z "${MKL_VERBOSE+x}"
+          {
+            sha256sum "$file" "$mkl" "$real_matlab"
+            printf 'Setup action bundle SHA=353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90\nRun action bundle SHA=6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491\nRun action helper SHA=9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd\n'
+            printf 'Workflow pre-action MKL_NUM_THREADS=%s\n' "${MKL_NUM_THREADS-}"
+            printf 'Workflow pre-action OMP_NUM_THREADS=%s\n' "${OMP_NUM_THREADS-}"
+            printf 'Workflow pre-action MKL_CBWR=%s\n' "${MKL_CBWR-}"
+          } >> "$d/out/original_cpu.txt"
+      - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries, before MATLAB starts (record only)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
+          # readelf and objdump only, in a process of their own: nothing is loaded or run, no verdict reads the
+          # file, and the script always exits 0 (the same step as in step (b), run 46316546091).
+          bash "$d/wrapper_static.sh" "$(dirname "$file")/../.." "$d/out"
+      - name: Record the clean run's start, before any MATLAB run
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-clean "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}"
+      - name: Clean run, two original MATLAB repetitions with no warm-up, MEX compile or probe
+        timeout-minutes: 140
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1441_kit_a_console'); run_v1441_console_clean
+      - name: Seal the clean run and record the probed run's start
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/pair_gate.py" begin-probed "$d" "$root" "${{ matrix.os }}" "${{ matrix.replica }}" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Probed run, two original MATLAB repetitions with the warm-up and probes
+        timeout-minutes: 140
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          startup-options: -singleCompThread
+          generate-summary: false
+          command: cd('Cingulum_Yale_MATLAB_Online/v1441_kit_a_console'); run_v1441_console
+      - name: Reopen the sealed clean run for the checks and the artifact
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1441_kit_a_console/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          python3 -I "$d/pair_gate.py" reopen "$d" "$RUNNER_TEMP/clean_run_sealed"
+      - name: Qualify the pinned MKL provider, the effective profile, the wrapper targets and the backend rule
+        if: ${{ !cancelled() && hashFiles('Cingulum_Yale_MATLAB_Online/v1441_kit_a_console/out/input_sha256.txt') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          status=0
+          python3 -I "$d/hash_loaded.py" "$d/out" || status=$?
+          root="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
+          python3 -I "$d/wrapper_target.py" "$d/out" "$root" || status=$?
+          python3 -I "$d/verify_effective.py" "$d/out" "$CPM_BACKEND_RULE" "$root"
+          test "$status" -eq 0
+      - name: Compare the clean and probed runs and write the manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Cingulum_Yale_MATLAB_Online/v1441_kit_a_console
+          # side_effects.txt is the last thing finish writes. This step runs only if every earlier step passed, and
+          # finish writes the file only if its own checks pass, so a refused job cannot contain NO_OBSERVED_WORD_EFFECT.
+          python3 -I pair_gate.py finish .
+          find out out_clean out_pair -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > sha256_manifest.txt
+          mv sha256_manifest.txt out_pair/
+      - name: Preserve original evidence and rejected CPU diagnostic
+        if: always()
+        id: original_artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1441-kit-a-console-holdout-${{ matrix.shard }}-${{ matrix.os }}-r${{ matrix.replica }}-attempt-${{ github.run_attempt }}
+          path: |
+            Cingulum_Yale_MATLAB_Online/v1441_kit_a_console/out
+            Cingulum_Yale_MATLAB_Online/v1441_kit_a_console/out_clean
+            Cingulum_Yale_MATLAB_Online/v1441_kit_a_console/out_pair
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Bind uploaded artifact identity to the successful matrix job
+        if: success()
+        shell: bash
+        env:
+          CPM_ARTIFACT_ID: ${{ steps.original_artifact.outputs.artifact-id }}
+          CPM_ARTIFACT_DIGEST: ${{ steps.original_artifact.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$CPM_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CPM_ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf 'CPM custody artifact_id=%s digest=%s\n' "$CPM_ARTIFACT_ID" "$CPM_ARTIFACT_DIGEST"
